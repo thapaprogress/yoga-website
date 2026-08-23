@@ -1,0 +1,6 @@
+{
+  "name": "Happy Yoga Nepal - Raniban Sanctuary & Ashram",
+  "description": "Full-stack sanctuary application for Happy Yoga Nepal in Raniban Kathmandu, offering Yoga Alliance certified 200h/500h teacher trainings, Himalayan yoga treks, Pharping retreats, Tibetan sound healing, and interactive booking REST API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
