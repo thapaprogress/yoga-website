@@ -27,7 +27,6 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
     { method: 'GET', path: '/api/packages', title: 'All Yoga Packages', desc: 'Retrieve certified TTCs, retreats, treks with query filters' },
     { method: 'GET', path: '/api/packages/ttc-200hr', title: 'Single Package Details', desc: 'Get 200h YTT syllabus, inclusions & lead master bio' },
     { method: 'GET', path: '/api/schedule', title: 'Daily Ashram Timetable', desc: 'Fetch morning-to-night sadhana schedule' },
-    { method: 'GET', path: '/api/bookings', title: 'List Active Bookings', desc: 'Retrieve guest reservations and references' },
     { method: 'POST', path: '/api/bookings', title: 'Create Sanctuary Booking', desc: 'Submit new reservation with real-time price calc' },
     { method: 'POST', path: '/api/inquiries', title: 'Submit Custom Inquiry', desc: 'Send bespoke pilgrimage/trek message to ashram' },
     { method: 'POST', path: '/api/newsletter', title: 'Subscribe to Sangha', desc: 'Register email for breath & mantra guide' },
@@ -66,8 +65,6 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
         url = '/api/packages/ttc-200hr';
       } else if (endpointKey === 'GET /api/schedule') {
         url = '/api/schedule';
-      } else if (endpointKey === 'GET /api/bookings') {
-        url = '/api/bookings';
       } else if (endpointKey === 'POST /api/bookings') {
         url = '/api/bookings';
         options = {
