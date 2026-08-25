@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ScheduleItem } from '../types';
 import { dailyAshramSchedule } from '../data/happyYogaData';
+import { apiRequest, errorMessage } from '../utils/api';
 
 interface ScheduleModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
   const [filterPeriod, setFilterPeriod] = useState<string>('All');
   const [scheduleData, setScheduleData] = useState<ScheduleItem[]>(dailyAshramSchedule);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -43,18 +45,19 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
     setLoading(true);
     try {
       const url = period === 'All' ? '/api/schedule' : `/api/schedule?period=${period}`;
-      const res = await fetch(url);
-      const data = await res.json();
+      const data = await apiRequest<{ schedule: ScheduleItem[] }>(url);
       if (data.schedule) {
         setScheduleData(data.schedule);
       }
-    } catch {
-      // Fallback to static data
+      setError(null);
+    } catch (err) {
+      console.error('Failed to load live schedule; using static fallback', err);
       if (period === 'All') {
         setScheduleData(dailyAshramSchedule);
       } else {
         setScheduleData(dailyAshramSchedule.filter((s) => s.period.toLowerCase() === period.toLowerCase()));
       }
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -131,6 +134,12 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
               Live from <span className="font-semibold text-emerald-700">GET /api/schedule</span>
             </div>
           </div>
+
+          {error && (
+            <div className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-2xl p-3">
+              Live timetable could not be loaded; a saved copy is shown. {error}
+            </div>
+          )}
 
           {/* Schedule Cards Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

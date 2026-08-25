@@ -109,8 +109,8 @@ class AmbientSoundEngine {
       filter.connect(this.noiseGain);
       this.noiseGain.connect(this.masterGain);
       this.noiseNode.start(now);
-    } catch {
-      // Noise fallback
+    } catch (err) {
+      console.error('Ambient noise layer unavailable', err);
     }
 
     this.isPlaying = true;
@@ -128,8 +128,8 @@ class AmbientSoundEngine {
         try {
           osc.stop();
           osc.disconnect();
-        } catch {
-          // ignore
+        } catch (err) {
+          console.warn('Ambient oscillator was already stopped', err);
         }
       });
       this.oscillators = [];
@@ -138,8 +138,8 @@ class AmbientSoundEngine {
         try {
           this.noiseNode.stop();
           this.noiseNode.disconnect();
-        } catch {
-          // ignore
+        } catch (err) {
+          console.warn('Ambient noise layer was already stopped', err);
         }
         this.noiseNode = null;
       }

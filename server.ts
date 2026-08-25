@@ -169,6 +169,14 @@ function authenticateAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+function respondWithServerError(res: Response, context: string, err: unknown): void {
+  console.error('[ERROR] ' + context, err);
+  res.status(500).json({
+    success: false,
+    error: err instanceof Error ? err.message : 'Internal server error.',
+  });
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -298,8 +306,8 @@ async function startServer() {
         token,
         user: userObj,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'POST /api/admin/login', err);
     }
   });
 
@@ -481,8 +489,8 @@ async function startServer() {
         message: `Package '${newPackage.title}' created successfully!`,
         package: newPackage,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'POST /api/packages', err);
     }
   });
 
@@ -514,8 +522,8 @@ async function startServer() {
         message: `Package '${updated.title}' updated successfully.`,
         package: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'PUT /api/packages/:id', err);
     }
   });
 
@@ -537,8 +545,8 @@ async function startServer() {
         message: `Package '${deleted.title}' deleted from Happy Yoga Nepal catalogue.`,
         package: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'DELETE /api/packages/:id', err);
     }
   });
 
@@ -640,8 +648,8 @@ async function startServer() {
         message: `Namaste ${newBooking.fullName}! Your reservation for '${newBooking.packageName}' has been securely confirmed at Raniban Sanctuary.`,
         booking: newBooking,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'POST /api/bookings', err);
     }
   });
 
@@ -672,8 +680,8 @@ async function startServer() {
         message: `Booking #${updated.bookingRef} updated successfully.`,
         booking: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'PUT /api/bookings/:id', err);
     }
   });
 
@@ -695,8 +703,8 @@ async function startServer() {
         message: `Booking #${deleted.bookingRef} for ${deleted.fullName} has been removed.`,
         booking: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'DELETE /api/bookings/:id', err);
     }
   });
 
@@ -747,8 +755,8 @@ async function startServer() {
         message: `Schedule session '${newSession.sessionName}' added.`,
         session: newSession,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'POST /api/schedule', err);
     }
   });
 
@@ -774,8 +782,8 @@ async function startServer() {
         message: `Session '${updated.sessionName}' updated.`,
         session: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'PUT /api/schedule/:id', err);
     }
   });
 
@@ -795,8 +803,8 @@ async function startServer() {
         message: `Session '${deleted.sessionName}' removed from timetable.`,
         session: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'DELETE /api/schedule/:id', err);
     }
   });
 
@@ -857,8 +865,8 @@ async function startServer() {
         message: 'Your inquiry has been received with reverence. Guru Atma Swami or our ashram coordinator will connect with you via WhatsApp/Email shortly.',
         inquiry: newInquiry,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'POST /api/inquiries', err);
     }
   });
 
@@ -884,8 +892,8 @@ async function startServer() {
         message: 'Inquiry updated successfully.',
         inquiry: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'PUT /api/inquiries/:id', err);
     }
   });
 
@@ -905,8 +913,8 @@ async function startServer() {
         message: `Inquiry from ${deleted.name} deleted.`,
         inquiry: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      respondWithServerError(res, 'DELETE /api/inquiries/:id', err);
     }
   });
 
@@ -961,6 +969,13 @@ async function startServer() {
     res.json({ success: true, message: `Subscriber ${email} unsubscribed.` });
   });
 
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      success: false,
+      error: `Unknown API endpoint: ${req.method} ${req.path}`,
+    });
+  });
+
   // ==========================================
   // 8. VITE MIDDLEWARE (Development) vs STATIC (Production)
   // ==========================================
@@ -973,10 +988,36 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', (req, res, next) => {
+      res.sendFile(path.join(distPath, 'index.html'), (err) => {
+        if (err) next(err);
+      });
     });
   }
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    console.error('[ERROR] Unhandled Express error', err);
+    if (req.path.startsWith('/api')) {
+      const errorWithStatus = err as { status?: unknown; statusCode?: unknown };
+      const status =
+        typeof errorWithStatus.status === 'number'
+          ? errorWithStatus.status
+          : typeof errorWithStatus.statusCode === 'number'
+            ? errorWithStatus.statusCode
+            : err instanceof SyntaxError
+              ? 400
+              : 500;
+      return res.status(status).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Internal server error.',
+      });
+    }
+
+    if (res.headersSent) {
+      return next(err);
+    }
+    res.status(500).send(err instanceof Error ? err.message : 'Internal server error.');
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`====================================================`);
@@ -989,4 +1030,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[FATAL] Failed to start Happy Yoga Nepal server', err);
+  process.exit(1);
+});

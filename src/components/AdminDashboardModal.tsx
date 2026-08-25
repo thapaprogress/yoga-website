@@ -39,6 +39,7 @@ import {
   AdminStats, 
   AdminUser 
 } from '../types';
+import { ApiError, apiRequest, errorMessage } from '../utils/api';
 
 interface AdminDashboardModalProps {
   isOpen: boolean;
@@ -56,7 +57,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // Authentication State
   const [adminUser, setAdminUser] = useState<AdminUser | null>(() => {
     const saved = localStorage.getItem('hyn_admin_user');
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    try {
+      return JSON.parse(saved) as AdminUser;
+    } catch (err) {
+      console.error('Failed to parse saved admin user; clearing admin session', err);
+      localStorage.removeItem('hyn_admin_user');
+      localStorage.removeItem('hyn_admin_token');
+      return null;
+    }
   });
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('hyn_admin_token'));
   const [loginEmail, setLoginEmail] = useState('admin@happyyoganepal.com');
@@ -97,32 +106,62 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const loadAllDashboardData = useCallback(async () => {
     if (!token) return;
     setLoadingData(true);
-    try {
-      const headers = { 'Authorization': `Bearer ${token}` };
+    const headers = { 'Authorization': `Bearer ${token}` };
+    const results = await Promise.allSettled([
+      apiRequest<{ stats: AdminStats }>('/api/admin/stats', { headers }),
+      apiRequest<{ bookings: BookingRecord[] }>('/api/bookings', { headers }),
+      apiRequest<{ packages: YogaPackage[] }>('/api/packages'),
+      apiRequest<{ schedule: ScheduleItem[] }>('/api/schedule'),
+      apiRequest<{ inquiries: InquirySubmission[] }>('/api/inquiries'),
+      apiRequest<{ subscribers: { email: string; subscribedAt: string }[] }>('/api/newsletter'),
+    ]);
 
-      // Parallel data fetching
-      const [statsRes, bookingsRes, packagesRes, scheduleRes, inqRes, subRes] = await Promise.all([
-        fetch('/api/admin/stats', { headers }).then((r) => r.json()),
-        fetch('/api/bookings', { headers }).then((r) => r.json()),
-        fetch('/api/packages').then((r) => r.json()),
-        fetch('/api/schedule').then((r) => r.json()),
-        fetch('/api/inquiries').then((r) => r.json()),
-        fetch('/api/newsletter').then((r) => r.json()),
-      ]);
+    const failures: { section: string; error: unknown }[] = [];
+    const sections = ['stats', 'bookings', 'packages', 'schedule', 'inquiries', 'subscribers'];
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        failures.push({ section: sections[index], error: result.reason });
+        console.error(`Failed to load dashboard ${sections[index]}`, result.reason);
+        return;
+      }
 
-      if (statsRes.success) setStats(statsRes.stats);
-      if (bookingsRes.success) setBookings(bookingsRes.bookings);
-      if (packagesRes.success) setPackages(packagesRes.packages);
-      if (scheduleRes.success) setSchedule(scheduleRes.schedule);
-      if (inqRes.success) setInquiries(inqRes.inquiries);
-      if (subRes.success) setSubscribers(subRes.subscribers);
+      switch (index) {
+        case 0:
+          setStats((result.value as { stats: AdminStats }).stats);
+          break;
+        case 1:
+          setBookings((result.value as { bookings: BookingRecord[] }).bookings);
+          break;
+        case 2:
+          setPackages((result.value as { packages: YogaPackage[] }).packages);
+          break;
+        case 3:
+          setSchedule((result.value as { schedule: ScheduleItem[] }).schedule);
+          break;
+        case 4:
+          setInquiries((result.value as { inquiries: InquirySubmission[] }).inquiries);
+          break;
+        case 5:
+          setSubscribers((result.value as { subscribers: { email: string; subscribedAt: string }[] }).subscribers);
+          break;
+      }
+    });
 
-      if (onRefreshGlobalData) onRefreshGlobalData();
-    } catch {
-      showNotification('Failed to fetch dashboard data. Please try again.', 'error');
-    } finally {
-      setLoadingData(false);
+    if (failures.some(({ error }) => error instanceof ApiError && error.status === 401)) {
+      setAdminUser(null);
+      setToken(null);
+      localStorage.removeItem('hyn_admin_user');
+      localStorage.removeItem('hyn_admin_token');
+      showNotification('Your admin session expired. Please log in again.', 'error');
+    } else if (failures.length > 0) {
+      showNotification(
+        `Could not load: ${failures.map(({ section }) => section).join(', ')} — ${errorMessage(failures[0].error)}`,
+        'error'
+      );
+    } else if (onRefreshGlobalData) {
+      onRefreshGlobalData();
     }
+    setLoadingData(false);
   }, [token, onRefreshGlobalData]);
 
   // Initial load when modal opens
@@ -144,24 +183,19 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     setAuthError(null);
 
     try {
-      const res = await fetch('/api/admin/login', {
+      const data = await apiRequest<{ user: AdminUser; token: string }>('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Authentication failed');
-      }
 
       setAdminUser(data.user);
       setToken(data.token);
       localStorage.setItem('hyn_admin_user', JSON.stringify(data.user));
       localStorage.setItem('hyn_admin_token', data.token);
       showNotification(`Namaste ${data.user.name}, you are logged in.`);
-    } catch (err: any) {
-      setAuthError(err.message || 'Invalid credentials');
+    } catch (err) {
+      setAuthError(errorMessage(err));
     } finally {
       setAuthLoading(false);
     }
@@ -171,13 +205,13 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const handleLogout = async () => {
     try {
       if (token) {
-        await fetch('/api/admin/logout', {
+        await apiRequest<{ message?: string }>('/api/admin/logout', {
           method: 'POST',
           headers: { 'Authorization': `Bearer ${token}` },
         });
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      console.error('Failed to log out admin session', err);
     } finally {
       setAdminUser(null);
       setToken(null);
@@ -198,7 +232,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // ==========================================
   const handleUpdateBookingStatus = async (id: string, status: 'confirmed' | 'pending' | 'cancelled' | 'completed') => {
     try {
-      const res = await fetch(`/api/bookings/${id}`, {
+      const data = await apiRequest<{ booking: BookingRecord }>(`/api/bookings/${id}`, {
         method: 'PUT',
         headers: { 
           'Content-Type': 'application/json',
@@ -206,32 +240,28 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         },
         body: JSON.stringify({ status }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status } : b)));
-        showNotification(`Booking #${data.booking.bookingRef} status changed to '${status}'.`);
-        loadAllDashboardData();
-      }
-    } catch {
-      showNotification('Failed to update booking status.', 'error');
+      setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status } : b)));
+      showNotification(`Booking #${data.booking.bookingRef} status changed to '${status}'.`);
+      loadAllDashboardData();
+    } catch (err) {
+      console.error('Failed to update booking status', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
   const handleDeleteBooking = async (id: string, ref: string) => {
     if (!window.confirm(`Are you sure you want to delete Booking #${ref}? This action cannot be undone.`)) return;
     try {
-      const res = await fetch(`/api/bookings/${id}`, {
+      await apiRequest<{ booking: BookingRecord }>(`/api/bookings/${id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` },
       });
-      const data = await res.json();
-      if (data.success) {
-        setBookings((prev) => prev.filter((b) => b.id !== id));
-        showNotification(`Booking #${ref} has been removed.`);
-        loadAllDashboardData();
-      }
-    } catch {
-      showNotification('Failed to delete booking.', 'error');
+      setBookings((prev) => prev.filter((b) => b.id !== id));
+      showNotification(`Booking #${ref} has been removed.`);
+      loadAllDashboardData();
+    } catch (err) {
+      console.error('Failed to delete booking', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
@@ -244,7 +274,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       const url = isEditing ? `/api/packages/${pkgData.id}` : '/api/packages';
       const method = isEditing ? 'PUT' : 'POST';
 
-      const res = await fetch(url, {
+      const data = await apiRequest<{ package: YogaPackage }>(url, {
         method,
         headers: { 
           'Content-Type': 'application/json',
@@ -253,49 +283,44 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         body: JSON.stringify(pkgData),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to save package');
-      }
-
       showNotification(isEditing ? `Package '${data.package.title}' updated.` : `New package '${data.package.title}' created!`);
       setEditingPackage(null);
       setIsNewPackageModalOpen(false);
       loadAllDashboardData();
-    } catch (err: any) {
-      showNotification(err.message, 'error');
+    } catch (err) {
+      console.error('Failed to save package', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
   const handleDeletePackage = async (id: string, title: string) => {
     if (!window.confirm(`Delete package '${title}' from Happy Yoga Nepal?`)) return;
     try {
-      const res = await fetch(`/api/packages/${id}`, {
+      await apiRequest<{ package: YogaPackage }>(`/api/packages/${id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` },
       });
-      const data = await res.json();
-      if (data.success) {
-        setPackages((prev) => prev.filter((p) => p.id !== id));
-        showNotification(`Package '${title}' deleted.`);
-        loadAllDashboardData();
-      }
-    } catch {
-      showNotification('Failed to delete package.', 'error');
+      setPackages((prev) => prev.filter((p) => p.id !== id));
+      showNotification(`Package '${title}' deleted.`);
+      loadAllDashboardData();
+    } catch (err) {
+      console.error('Failed to delete package', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
   const handleResetPackages = async () => {
     if (!window.confirm('Reset all packages to authentic Happy Yoga Nepal default catalog?')) return;
     try {
-      await fetch('/api/packages/reset', {
+      await apiRequest<{ message?: string }>('/api/packages/reset', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` },
       });
       showNotification('Packages reset to original defaults.');
       loadAllDashboardData();
-    } catch {
-      showNotification('Failed to reset packages.', 'error');
+    } catch (err) {
+      console.error('Failed to reset packages', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
@@ -308,7 +333,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       const url = isEditing ? `/api/schedule/${item.id}` : '/api/schedule';
       const method = isEditing ? 'PUT' : 'POST';
 
-      const res = await fetch(url, {
+      const data = await apiRequest<{ session: ScheduleItem }>(url, {
         method,
         headers: { 
           'Content-Type': 'application/json',
@@ -317,33 +342,29 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         body: JSON.stringify(item),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save timetable session');
-
       showNotification(isEditing ? `Session '${data.session.sessionName}' updated.` : `New session added.`);
       setEditingScheduleItem(null);
       setIsNewScheduleModalOpen(false);
       loadAllDashboardData();
-    } catch (err: any) {
-      showNotification(err.message, 'error');
+    } catch (err) {
+      console.error('Failed to save timetable session', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
   const handleDeleteScheduleItem = async (id: string, name: string) => {
     if (!window.confirm(`Remove '${name}' from daily timetable?`)) return;
     try {
-      const res = await fetch(`/api/schedule/${id}`, {
+      await apiRequest<{ session: ScheduleItem }>(`/api/schedule/${id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` },
       });
-      const data = await res.json();
-      if (data.success) {
-        setSchedule((prev) => prev.filter((s) => s.id !== id));
-        showNotification(`Session removed from timetable.`);
-        loadAllDashboardData();
-      }
-    } catch {
-      showNotification('Failed to delete session.', 'error');
+      setSchedule((prev) => prev.filter((s) => s.id !== id));
+      showNotification(`Session removed from timetable.`);
+      loadAllDashboardData();
+    } catch (err) {
+      console.error('Failed to delete timetable session', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
@@ -352,7 +373,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // ==========================================
   const handleUpdateInquiryStatus = async (id: string, status: 'unread' | 'responded' | 'archived') => {
     try {
-      const res = await fetch(`/api/inquiries/${id}`, {
+      await apiRequest<{ inquiry: InquirySubmission }>(`/api/inquiries/${id}`, {
         method: 'PUT',
         headers: { 
           'Content-Type': 'application/json',
@@ -360,32 +381,28 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         },
         body: JSON.stringify({ status }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setInquiries((prev) => prev.map((inq) => (inq.id === id ? { ...inq, status } : inq)));
-        showNotification(`Inquiry marked as '${status}'.`);
-        loadAllDashboardData();
-      }
-    } catch {
-      showNotification('Failed to update inquiry status.', 'error');
+      setInquiries((prev) => prev.map((inq) => (inq.id === id ? { ...inq, status } : inq)));
+      showNotification(`Inquiry marked as '${status}'.`);
+      loadAllDashboardData();
+    } catch (err) {
+      console.error('Failed to update inquiry status', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
   const handleDeleteInquiry = async (id: string) => {
     if (!window.confirm('Delete this inquiry?')) return;
     try {
-      const res = await fetch(`/api/inquiries/${id}`, {
+      await apiRequest<{ inquiry: InquirySubmission }>(`/api/inquiries/${id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` },
       });
-      const data = await res.json();
-      if (data.success) {
-        setInquiries((prev) => prev.filter((i) => i.id !== id));
-        showNotification('Inquiry deleted.');
-        loadAllDashboardData();
-      }
-    } catch {
-      showNotification('Failed to delete inquiry.', 'error');
+      setInquiries((prev) => prev.filter((i) => i.id !== id));
+      showNotification('Inquiry deleted.');
+      loadAllDashboardData();
+    } catch (err) {
+      console.error('Failed to delete inquiry', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 
@@ -394,7 +411,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // ==========================================
   const handleDeleteSubscriber = async (email: string) => {
     try {
-      const res = await fetch('/api/newsletter', {
+      await apiRequest<{ message?: string }>('/api/newsletter', {
         method: 'DELETE',
         headers: { 
           'Content-Type': 'application/json',
@@ -402,13 +419,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         },
         body: JSON.stringify({ email }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setSubscribers((prev) => prev.filter((s) => s.email !== email));
-        showNotification(`Subscriber ${email} removed.`);
-      }
-    } catch {
-      showNotification('Failed to remove subscriber.', 'error');
+      setSubscribers((prev) => prev.filter((s) => s.email !== email));
+      showNotification(`Subscriber ${email} removed.`);
+    } catch (err) {
+      console.error('Failed to remove subscriber', err);
+      showNotification(errorMessage(err), 'error');
     }
   };
 

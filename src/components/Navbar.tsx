@@ -26,8 +26,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenModal }) => {
   }, []);
 
   const handleToggleAudio = async () => {
-    const playing = await ambientAudio.toggle();
-    setIsAudioPlaying(playing);
+    try {
+      const playing = await ambientAudio.toggle();
+      setIsAudioPlaying(playing);
+    } catch (err) {
+      console.error('Failed to toggle ambient audio', err);
+      setIsAudioPlaying(false);
+    }
   };
 
   const navLinks = [
@@ -245,4 +250,3 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenModal }) => {
     </>
   );
 };
-
