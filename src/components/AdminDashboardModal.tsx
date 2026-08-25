@@ -106,62 +106,59 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const loadAllDashboardData = useCallback(async () => {
     if (!token) return;
     setLoadingData(true);
-    const headers = { 'Authorization': `Bearer ${token}` };
-    const results = await Promise.allSettled([
-      apiRequest<{ stats: AdminStats }>('/api/admin/stats', { headers }),
-      apiRequest<{ bookings: BookingRecord[] }>('/api/bookings', { headers }),
-      apiRequest<{ packages: YogaPackage[] }>('/api/packages'),
-      apiRequest<{ schedule: ScheduleItem[] }>('/api/schedule'),
-      apiRequest<{ inquiries: InquirySubmission[] }>('/api/inquiries'),
-      apiRequest<{ subscribers: { email: string; subscribedAt: string }[] }>('/api/newsletter'),
-    ]);
+    try {
+      const headers = { 'Authorization': `Bearer ${token}` };
+      const [statsRes, bookingsRes, packagesRes, scheduleRes, inquiriesRes, subscribersRes] = await Promise.allSettled([
+        apiRequest<{ stats: AdminStats }>('/api/admin/stats', { headers }),
+        apiRequest<{ bookings: BookingRecord[] }>('/api/bookings', { headers }),
+        apiRequest<{ packages: YogaPackage[] }>('/api/packages'),
+        apiRequest<{ schedule: ScheduleItem[] }>('/api/schedule'),
+        apiRequest<{ inquiries: InquirySubmission[] }>('/api/inquiries'),
+        apiRequest<{ subscribers: { email: string; subscribedAt: string }[] }>('/api/newsletter'),
+      ]);
 
-    const failures: { section: string; error: unknown }[] = [];
-    const sections = ['stats', 'bookings', 'packages', 'schedule', 'inquiries', 'subscribers'];
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') {
-        failures.push({ section: sections[index], error: result.reason });
-        console.error(`Failed to load dashboard ${sections[index]}`, result.reason);
-        return;
+      const failures: { section: string; error: unknown }[] = [];
+      let requestSucceeded = false;
+      function handleResult<T>(
+        result: PromiseSettledResult<T>,
+        section: string,
+        onSuccess: (value: T) => void
+      ): void {
+        if (result.status === 'fulfilled') {
+          requestSucceeded = true;
+          onSuccess(result.value);
+        } else {
+          failures.push({ section, error: result.reason });
+          console.error(`Failed to load dashboard ${section}`, result.reason);
+        }
       }
 
-      switch (index) {
-        case 0:
-          setStats((result.value as { stats: AdminStats }).stats);
-          break;
-        case 1:
-          setBookings((result.value as { bookings: BookingRecord[] }).bookings);
-          break;
-        case 2:
-          setPackages((result.value as { packages: YogaPackage[] }).packages);
-          break;
-        case 3:
-          setSchedule((result.value as { schedule: ScheduleItem[] }).schedule);
-          break;
-        case 4:
-          setInquiries((result.value as { inquiries: InquirySubmission[] }).inquiries);
-          break;
-        case 5:
-          setSubscribers((result.value as { subscribers: { email: string; subscribedAt: string }[] }).subscribers);
-          break;
-      }
-    });
+      handleResult(statsRes, 'stats', (data) => setStats(data.stats));
+      handleResult(bookingsRes, 'bookings', (data) => setBookings(data.bookings));
+      handleResult(packagesRes, 'packages', (data) => setPackages(data.packages));
+      handleResult(scheduleRes, 'schedule', (data) => setSchedule(data.schedule));
+      handleResult(inquiriesRes, 'inquiries', (data) => setInquiries(data.inquiries));
+      handleResult(subscribersRes, 'subscribers', (data) => setSubscribers(data.subscribers));
 
-    if (failures.some(({ error }) => error instanceof ApiError && error.status === 401)) {
-      setAdminUser(null);
-      setToken(null);
-      localStorage.removeItem('hyn_admin_user');
-      localStorage.removeItem('hyn_admin_token');
-      showNotification('Your admin session expired. Please log in again.', 'error');
-    } else if (failures.length > 0) {
-      showNotification(
-        `Could not load: ${failures.map(({ section }) => section).join(', ')} — ${errorMessage(failures[0].error)}`,
-        'error'
-      );
-    } else if (onRefreshGlobalData) {
-      onRefreshGlobalData();
+      if (failures.some(({ error }) => error instanceof ApiError && error.status === 401)) {
+        setAdminUser(null);
+        setToken(null);
+        localStorage.removeItem('hyn_admin_user');
+        localStorage.removeItem('hyn_admin_token');
+        showNotification('Your admin session expired. Please log in again.', 'error');
+      } else if (failures.length > 0) {
+        showNotification(
+          `Could not load: ${failures.map(({ section }) => section).join(', ')} — ${errorMessage(failures[0].error)}`,
+          'error'
+        );
+      }
+
+      if (requestSucceeded && onRefreshGlobalData) {
+        onRefreshGlobalData();
+      }
+    } finally {
+      setLoadingData(false);
     }
-    setLoadingData(false);
   }, [token, onRefreshGlobalData]);
 
   // Initial load when modal opens
