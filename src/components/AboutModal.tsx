@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { X, Heart, Shield, Mail, MapPin, Phone, Send, CheckCircle2, Award, Sparkles, Mountain, Compass } from 'lucide-react';
+import { X, Heart, Shield, Mail, MapPin, Phone, Send, CheckCircle2, Award, Sparkles, Mountain, Compass, AlertCircle } from 'lucide-react';
+import { apiRequest, errorMessage } from '../utils/api';
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -12,6 +13,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
   const [contactSubmitted, setContactSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [serverMsg, setServerMsg] = useState('');
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [formData, setFormData] = useState({ 
     name: '', 
     email: '', 
@@ -28,6 +30,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
     } else {
       document.body.style.overflow = 'auto';
       setContactSubmitted(false);
+      setSubmitError(null);
     }
   }, [isOpen, initialTab]);
 
@@ -36,18 +39,18 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setSubmitError(null);
     try {
-      const res = await fetch('/api/inquiries', {
+      const data = await apiRequest<{ message?: string }>('/api/inquiries', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
       });
-      const data = await res.json();
       setServerMsg(data.message || 'Your inquiry has been received by Raniban Sanctuary.');
       setContactSubmitted(true);
-    } catch {
-      setServerMsg('Thank you for reaching out to Happy Yoga Nepal. We will connect shortly.');
-      setContactSubmitted(true);
+    } catch (err) {
+      console.error('Failed to submit inquiry', err);
+      setSubmitError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -179,6 +182,12 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
                   </div>
 
                   <form onSubmit={handleContactSubmit} className="md:col-span-7 space-y-3.5">
+                    {submitError && (
+                      <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                        <span>{submitError}</span>
+                      </div>
+                    )}
                     <div>
                       <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-700 mb-1">
                         Your Full Name

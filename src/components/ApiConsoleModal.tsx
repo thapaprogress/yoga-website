@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Play, RefreshCw, Terminal, CheckCircle2, AlertCircle, Copy, Database, Server, Code } from 'lucide-react';
+import { errorMessage } from '../utils/api';
 
 interface ApiConsoleModalProps {
   isOpen: boolean;
@@ -10,7 +11,7 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
   const [activeEndpoint, setActiveEndpoint] = useState<string>('GET /api/health');
   const [responseStatus, setResponseStatus] = useState<number | null>(null);
   const [responseHeaders, setResponseHeaders] = useState<Record<string, string>>({});
-  const [responseData, setResponseData] = useState<any>(null);
+  const [responseData, setResponseData] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -116,11 +117,15 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
       setLatencyMs(Math.round(endTime - startTime));
       setResponseStatus(res.status);
 
-      const json = await res.json();
-      setResponseData(json);
-    } catch (err: any) {
-      setResponseStatus(500);
-      setResponseData({ error: err.message || 'Failed to communicate with Express API.' });
+      const text = await res.text();
+      try {
+        setResponseData(JSON.parse(text));
+      } catch {
+        setResponseData({ raw: text });
+      }
+    } catch (err) {
+      setResponseStatus(0);
+      setResponseData({ error: errorMessage(err) });
     } finally {
       setLoading(false);
     }

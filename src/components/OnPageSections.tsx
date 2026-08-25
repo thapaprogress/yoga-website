@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { YogaPackage, ScheduleItem, ModalType } from '../types';
 import { happyYogaPackages, dailyAshramSchedule } from '../data/happyYogaData';
+import { apiRequest, errorMessage } from '../utils/api';
 
 interface OnPageSectionsProps {
   onOpenBooking: (pkg?: YogaPackage) => void;
@@ -37,27 +38,25 @@ export const OnPageSections: React.FC<OnPageSectionsProps> = ({
   const [schedule, setSchedule] = useState<ScheduleItem[]>(dailyAshramSchedule);
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'ttc' | 'retreat' | 'trek' | 'sound-healing'>('all');
   const [emailSub, setEmailSub] = useState('');
-  const [subStatus, setSubStatus] = useState<string | null>(null);
+  const [subStatus, setSubStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Fetch live packages & schedule from backend API
   useEffect(() => {
-    fetch('/api/packages')
-      .then((res) => res.json())
+    apiRequest<{ packages: YogaPackage[] }>('/api/packages')
       .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setPackages(data);
+        if (data.packages.length > 0) {
+          setPackages(data.packages);
         }
       })
-      .catch((err) => console.log('Using static package data fallback:', err));
+      .catch((err) => console.error('Failed to load live packages; using static fallback', err));
 
-    fetch('/api/schedule')
-      .then((res) => res.json())
+    apiRequest<{ schedule: ScheduleItem[] }>('/api/schedule')
       .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setSchedule(data);
+        if (data.schedule.length > 0) {
+          setSchedule(data.schedule);
         }
       })
-      .catch((err) => console.log('Using static schedule data fallback:', err));
+      .catch((err) => console.error('Failed to load live schedule; using static fallback', err));
   }, []);
 
   // Quick In-Page Booking Calculator
@@ -80,16 +79,16 @@ export const OnPageSections: React.FC<OnPageSectionsProps> = ({
     e.preventDefault();
     if (!emailSub) return;
     try {
-      const res = await fetch('/api/newsletter', {
+      const data = await apiRequest<{ message?: string }>('/api/newsletter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: emailSub }),
       });
-      const data = await res.json();
-      setSubStatus(data.message || 'Subscribed successfully!');
+      setSubStatus({ type: 'success', text: data.message || 'Subscribed successfully!' });
       setEmailSub('');
-    } catch {
-      setSubStatus('Thank you for joining our Sangha circle!');
+    } catch (err) {
+      console.error('Failed to subscribe to the Sangha newsletter', err);
+      setSubStatus({ type: 'error', text: errorMessage(err) });
     }
   };
 
@@ -574,8 +573,10 @@ export const OnPageSections: React.FC<OnPageSectionsProps> = ({
           </form>
 
           {subStatus && (
-            <p className="text-xs font-semibold text-emerald-700 animate-fadeIn">
-              {subStatus}
+            <p className={`text-xs font-semibold animate-fadeIn ${
+              subStatus.type === 'success' ? 'text-emerald-700' : 'text-rose-700'
+            }`}>
+              {subStatus.text}
             </p>
           )}
 
