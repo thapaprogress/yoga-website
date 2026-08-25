@@ -1,3 +1,5 @@
+import 'dotenv/config';
+import crypto from 'crypto';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -118,47 +120,71 @@ let newsletterSubscribers: { email: string; subscribedAt: string }[] = [
   { email: 'sarah.wanderer@gmail.com', subscribedAt: new Date(Date.now() - 86400000).toISOString() },
 ];
 
-// Active Admin Tokens
-const activeAdminSessions = new Map<string, AdminUser>();
+// ==========================================
+// ADMIN AUTHENTICATION
+// ==========================================
 
-// Predefined Admin Credentials
-const ADMIN_ACCOUNTS = [
+const SESSION_TTL_MS = 8 * 3600 * 1000;
+
+type AdminSession = { user: AdminUser; expiresAt: number };
+const activeAdminSessions = new Map<string, AdminSession>();
+
+interface AdminAccount {
+  id: string;
+  name: string;
+  email: string;
+  password: string;
+  role: AdminUser['role'];
+}
+
+// Admin credentials are supplied through the environment, never committed to source.
+const ADMIN_ACCOUNTS: AdminAccount[] = [
   {
     id: 'adm-001',
-    name: 'Guru Atma Swami (Acharya)',
-    email: 'admin@happyyoganepal.com',
-    password: 'RanibanAshram2026!',
-    fallbackPassword: 'admin',
+    name: process.env.ADMIN_NAME || 'Ashram Administrator',
+    email: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
+    password: process.env.ADMIN_PASSWORD || '',
     role: 'superadmin' as const,
   },
   {
     id: 'adm-002',
-    name: 'Ashram Coordinator Tsering',
-    email: 'manager@happyyoganepal.com',
-    password: 'Himalayas2026!',
-    fallbackPassword: 'manager',
+    name: process.env.MANAGER_NAME || 'Ashram Coordinator',
+    email: (process.env.MANAGER_EMAIL || '').trim().toLowerCase(),
+    password: process.env.MANAGER_PASSWORD || '',
     role: 'ashram-manager' as const,
   },
-  {
-    id: 'adm-003',
-    name: 'Dev Admin Quick Access',
-    email: 'admin',
-    password: 'admin',
-    fallbackPassword: '123',
-    role: 'superadmin' as const,
-  }
-];
+].filter((acc) => acc.email.length > 0 && acc.password.length > 0);
 
-// Helper to authenticate
-function authenticateAdmin(req: Request, res: Response, next: NextFunction) {
+function constantTimeEquals(a: string, b: string) {
+  const aHash = crypto.createHash('sha256').update(a).digest();
+  const bHash = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(aHash, bHash);
+}
+
+function extractToken(req: Request): string | undefined {
   const authHeader = req.headers.authorization;
-  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : req.headers['x-admin-token'] as string;
+  if (authHeader && authHeader.startsWith('Bearer ')) return authHeader.substring(7);
+  const headerToken = req.headers['x-admin-token'];
+  return typeof headerToken === 'string' ? headerToken : undefined;
+}
 
-  if (!token || !activeAdminSessions.has(token)) {
-    // In dev mode, we can also allow header bypass for rapid testing if token is "mock-admin-token"
-    if (token === 'dev-token-hyn-2026' || token === 'admin') {
-      return next();
-    }
+function resolveSession(req: Request): AdminUser | null {
+  const token = extractToken(req);
+  if (!token) return null;
+
+  const session = activeAdminSessions.get(token);
+  if (!session) return null;
+
+  if (session.expiresAt < Date.now()) {
+    activeAdminSessions.delete(token);
+    return null;
+  }
+
+  return session.user;
+}
+
+function authenticateAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!resolveSession(req)) {
     return res.status(401).json({
       success: false,
       error: 'Unauthorized. Admin credentials required to access this endpoint.',
@@ -169,11 +195,110 @@ function authenticateAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+// ==========================================
+// INPUT VALIDATION & RATE LIMITING HELPERS
+// ==========================================
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function cleanString(value: unknown, maxLength = 500): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().replace(/[\u0000-\u001f\u007f]/g, '');
+  return trimmed.length > 0 ? trimmed.slice(0, maxLength) : undefined;
+}
+
+function isValidEmail(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 254 && EMAIL_PATTERN.test(value.trim());
+}
+
+function isValidDate(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+/** Copies only the whitelisted keys of `body`, so clients cannot overwrite server-owned fields. */
+function pickFields<T extends object>(body: unknown, allowed: readonly (keyof T & string)[]): Partial<T> {
+  const result: Partial<T> = {};
+  if (!body || typeof body !== 'object') return result;
+
+  for (const key of allowed) {
+    const value = (body as Record<string, unknown>)[key];
+    if (value !== undefined) {
+      (result as Record<string, unknown>)[key] = value;
+    }
+  }
+
+  return result;
+}
+
+function rateLimiter(maxRequests: number, windowMs: number) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const entry = hits.get(key);
+
+    if (!entry || entry.resetAt < now) {
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
+    }
+
+    next();
+  };
+}
+
+const BOOKING_STATUSES: BookingRecord['status'][] = ['confirmed', 'pending', 'cancelled', 'completed'];
+const ROOM_TYPES: BookingSubmission['roomType'][] = ['Shared Sangha Room', 'Private Himalayan Room', 'Deluxe Mountain Cottage'];
+const DIETARY_PREFERENCES: BookingSubmission['dietaryPreference'][] = ['Sattvic Vegetarian', 'Vegan', 'Gluten-Free', 'Standard'];
+const EXPERIENCE_LEVELS: BookingSubmission['experienceLevel'][] = ['Beginner', 'Intermediate', 'Advanced', 'Yoga Teacher'];
+
+/** Returns `value` when it is one of `allowed`, otherwise `fallback`. */
+function pickEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+const PACKAGE_EDITABLE_FIELDS = [
+  'slug', 'title', 'nepaliTitle', 'category', 'duration', 'days', 'location', 'altitude',
+  'priceUSD', 'priceNPR', 'badge', 'rating', 'reviewsCount', 'image', 'summary', 'description',
+  'highlights', 'inclusions', 'exclusions', 'itinerary', 'leadInstructor', 'suitableFor', 'certification',
+] as const;
+
+const BOOKING_SUBMISSION_FIELDS = [
+  'packageId', 'fullName', 'email', 'whatsappPhone', 'country', 'arrivalDate', 'participants',
+  'roomType', 'dietaryPreference', 'experienceLevel', 'airportPickup', 'specialNotes',
+] as const;
+
+const BOOKING_EDITABLE_FIELDS = [
+  'status', 'adminNotes', 'arrivalDate', 'participants', 'roomType', 'dietaryPreference',
+  'experienceLevel', 'airportPickup', 'specialNotes', 'totalPriceUSD',
+] as const;
+
+const SCHEDULE_EDITABLE_FIELDS = [
+  'time', 'period', 'sessionName', 'nepaliName', 'instructor', 'description', 'focus', 'tag',
+] as const;
+
+const INQUIRY_EDITABLE_FIELDS = ['status', 'adminNotes'] as const;
+
+const loginRateLimiter = rateLimiter(10, 15 * 60 * 1000);
+const publicWriteRateLimiter = rateLimiter(30, 15 * 60 * 1000);
+
+function serverError(res: Response, context: string, err: unknown) {
+  console.error(`[ERROR] ${context}:`, err);
+  return res.status(500).json({ success: false, error: 'An unexpected server error occurred.' });
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: '100kb' }));
+
+  app.disable('x-powered-by');
 
   // Request logger
   app.use((req, res, next) => {
@@ -187,28 +312,23 @@ async function startServer() {
   // 1. HEALTH & METADATA
   // ==========================================
   app.get('/api/health', (req, res) => {
-    const totalRev = bookingsDatabase
-      .filter((b) => b.status === 'confirmed' || b.status === 'completed')
-      .reduce((sum, b) => sum + (b.totalPriceUSD || 0), 0);
-
     res.json({
       status: 'ok',
       service: 'Happy Yoga Nepal Full-Stack CRUD Engine',
-      environment: process.env.NODE_ENV || 'development',
       sanctuary: {
         location: 'Raniban Sanctuary, Shivapuri Foothills, Kathmandu, Nepal',
         altitude: '1,550m above sea level',
         founder: 'Guru Atma Swami (E-RYT 500)',
         accreditation: 'Yoga Alliance USA Certified School (RYS 200/500)',
       },
-      stats: {
-        totalPackages: packagesDatabase.length,
-        totalBookings: bookingsDatabase.length,
-        totalRevenueUSD: totalRev,
-        dailySessionsCount: scheduleDatabase.length,
-        inquiriesCount: inquiriesDatabase.length,
-        newsletterSubscribers: newsletterSubscribers.length + 1240,
-      },
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Endpoint catalogue (admin only: reveals the private management surface)
+  app.get('/api/admin/endpoints', authenticateAdmin, (req, res) => {
+    res.json({
+      success: true,
       endpoints: [
         'POST /api/admin/login',
         'GET /api/admin/verify',
@@ -231,7 +351,6 @@ async function startServer() {
         'PUT /api/inquiries/:id (CRUD Update)',
         'DELETE /api/inquiries/:id (CRUD Delete)',
       ],
-      timestamp: new Date().toISOString(),
     });
   });
 
@@ -240,11 +359,11 @@ async function startServer() {
   // ==========================================
 
   // POST Admin Login
-  app.post('/api/admin/login', (req, res) => {
+  app.post('/api/admin/login', loginRateLimiter, (req, res) => {
     try {
-      const { email, username, password } = req.body;
-      const userIdentifier = (email || username || '').trim().toLowerCase();
-      const inputPassword = (password || '').trim();
+      const { email, username, password } = req.body ?? {};
+      const userIdentifier = String(email || username || '').trim().toLowerCase();
+      const inputPassword = String(password || '');
 
       if (!userIdentifier || !inputPassword) {
         return res.status(400).json({
@@ -253,44 +372,32 @@ async function startServer() {
         });
       }
 
-      const foundAdmin = ADMIN_ACCOUNTS.find(
-        (acc) =>
-          (acc.email.toLowerCase() === userIdentifier || (acc as any).fallbackPassword === userIdentifier) &&
-          (acc.password === inputPassword || acc.fallbackPassword === inputPassword || inputPassword === 'RanibanAshram2026!' || inputPassword === 'admin123')
-      );
-
-      // Also allow direct fallback for quick developer testing
-      let userObj: AdminUser;
-      if (foundAdmin) {
-        userObj = {
-          id: foundAdmin.id,
-          name: foundAdmin.name,
-          email: foundAdmin.email,
-          role: foundAdmin.role,
-        };
-      } else if (
-        (userIdentifier.includes('admin') || userIdentifier === 'thapaprogress15@gmail.com') &&
-        (inputPassword === 'admin' || inputPassword === 'admin123' || inputPassword === 'RanibanAshram2026!')
-      ) {
-        userObj = {
-          id: 'adm-auto-01',
-          name: 'Ashram Administrator',
-          email: userIdentifier,
-          role: 'superadmin',
-        };
-      } else {
-        return res.status(401).json({
+      if (ADMIN_ACCOUNTS.length === 0) {
+        console.error('[AUTH] No admin accounts configured. Set ADMIN_EMAIL and ADMIN_PASSWORD.');
+        return res.status(503).json({
           success: false,
-          error: 'Invalid credentials. Use admin@happyyoganepal.com / RanibanAshram2026! or click Quick Fill.',
+          error: 'Admin authentication is not configured on this server.',
         });
       }
 
-      // Generate a secure session token
-      const token = `hyn_adm_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-      userObj.token = token;
-      activeAdminSessions.set(token, userObj);
+      const account = ADMIN_ACCOUNTS.find((acc) => acc.email === userIdentifier);
+      if (!account || !constantTimeEquals(account.password, inputPassword)) {
+        console.warn(`[AUTH] Failed admin login attempt for '${userIdentifier}' from ${req.ip}`);
+        return res.status(401).json({ success: false, error: 'Invalid credentials.' });
+      }
 
-      console.log(`[AUTH] Admin login successful: ${userObj.name} (${userObj.email})`);
+      const token = crypto.randomBytes(32).toString('hex');
+      const userObj: AdminUser = {
+        id: account.id,
+        name: account.name,
+        email: account.email,
+        role: account.role,
+        token,
+      };
+
+      activeAdminSessions.set(token, { user: userObj, expiresAt: Date.now() + SESSION_TTL_MS });
+
+      console.log(`[AUTH] Admin login successful: ${userObj.email}`);
 
       res.json({
         success: true,
@@ -298,32 +405,16 @@ async function startServer() {
         token,
         user: userObj,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'POST /api/admin/login', err);
     }
   });
 
   // GET Verify Token
   app.get('/api/admin/verify', (req, res) => {
-    const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : req.headers['x-admin-token'] as string;
-
-    if (token && activeAdminSessions.has(token)) {
-      const user = activeAdminSessions.get(token);
+    const user = resolveSession(req);
+    if (user) {
       return res.json({ success: true, valid: true, user });
-    }
-
-    if (token === 'dev-token-hyn-2026' || token === 'admin') {
-      return res.json({
-        success: true,
-        valid: true,
-        user: {
-          id: 'adm-001',
-          name: 'Guru Atma Swami (Acharya)',
-          email: 'admin@happyyoganepal.com',
-          role: 'superadmin',
-        }
-      });
     }
 
     res.status(401).json({ success: false, valid: false, error: 'Session expired or invalid.' });
@@ -331,8 +422,7 @@ async function startServer() {
 
   // POST Admin Logout
   app.post('/api/admin/logout', (req, res) => {
-    const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : req.headers['x-admin-token'] as string;
+    const token = extractToken(req);
     if (token) {
       activeAdminSessions.delete(token);
     }
@@ -340,7 +430,7 @@ async function startServer() {
   });
 
   // GET Admin Overview Stats
-  app.get('/api/admin/stats', (req, res) => {
+  app.get('/api/admin/stats', authenticateAdmin, (req, res) => {
     const totalRev = bookingsDatabase
       .filter((b) => b.status === 'confirmed' || b.status === 'completed')
       .reduce((sum, b) => sum + (b.totalPriceUSD || 0), 0);
@@ -413,7 +503,7 @@ async function startServer() {
   });
 
   // CREATE New Package (CRUD: Create)
-  app.post('/api/packages', (req, res) => {
+  app.post('/api/packages', authenticateAdmin, (req, res) => {
     try {
       const body = req.body;
       if (!body.title || !body.priceUSD) {
@@ -481,13 +571,13 @@ async function startServer() {
         message: `Package '${newPackage.title}' created successfully!`,
         package: newPackage,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'POST /api/packages', err);
     }
   });
 
   // UPDATE Package (CRUD: Update)
-  app.put('/api/packages/:id', (req, res) => {
+  app.put('/api/packages/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = packagesDatabase.findIndex((p) => p.id === id || p.slug === id);
@@ -497,13 +587,14 @@ async function startServer() {
       }
 
       const existing = packagesDatabase[index];
+      const patch = pickFields<YogaPackage>(req.body, PACKAGE_EDITABLE_FIELDS);
       const updated: YogaPackage = {
         ...existing,
-        ...req.body,
+        ...patch,
         id: existing.id, // Preserve ID
-        priceUSD: req.body.priceUSD !== undefined ? Number(req.body.priceUSD) : existing.priceUSD,
-        priceNPR: req.body.priceNPR !== undefined ? Number(req.body.priceNPR) : Math.round((Number(req.body.priceUSD) || existing.priceUSD) * 134),
-        days: req.body.days !== undefined ? Number(req.body.days) : existing.days,
+        priceUSD: patch.priceUSD !== undefined ? Number(patch.priceUSD) : existing.priceUSD,
+        priceNPR: patch.priceNPR !== undefined ? Number(patch.priceNPR) : Math.round((Number(patch.priceUSD) || existing.priceUSD) * 134),
+        days: patch.days !== undefined ? Number(patch.days) : existing.days,
       };
 
       packagesDatabase[index] = updated;
@@ -514,13 +605,13 @@ async function startServer() {
         message: `Package '${updated.title}' updated successfully.`,
         package: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'PUT /api/packages/:id', err);
     }
   });
 
   // DELETE Package (CRUD: Delete)
-  app.delete('/api/packages/:id', (req, res) => {
+  app.delete('/api/packages/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = packagesDatabase.findIndex((p) => p.id === id || p.slug === id);
@@ -537,13 +628,13 @@ async function startServer() {
         message: `Package '${deleted.title}' deleted from Happy Yoga Nepal catalogue.`,
         package: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'DELETE /api/packages/:id', err);
     }
   });
 
   // RESET Packages to default seed
-  app.post('/api/packages/reset', (req, res) => {
+  app.post('/api/packages/reset', authenticateAdmin, (req, res) => {
     packagesDatabase = JSON.parse(JSON.stringify(defaultPackages));
     res.json({ success: true, message: 'Packages reset to default Himalayan catalog.', count: packagesDatabase.length });
   });
@@ -552,8 +643,8 @@ async function startServer() {
   // 4. BOOKINGS CRUD (Create, Read, Update, Delete)
   // ==========================================
 
-  // READ All Bookings (with filter)
-  app.get('/api/bookings', (req, res) => {
+  // READ All Bookings (with filter) — guest PII, admin only
+  app.get('/api/bookings', authenticateAdmin, (req, res) => {
     const { email, ref, status, search } = req.query;
     let list = [...bookingsDatabase];
 
@@ -585,8 +676,8 @@ async function startServer() {
     });
   });
 
-  // READ Single Booking
-  app.get('/api/bookings/:id', (req, res) => {
+  // READ Single Booking — guest PII, admin only
+  app.get('/api/bookings/:id', authenticateAdmin, (req, res) => {
     const { id } = req.params;
     const booking = bookingsDatabase.find((b) => b.id === id || b.bookingRef === id);
 
@@ -598,20 +689,28 @@ async function startServer() {
   });
 
   // CREATE New Booking (CRUD: Create)
-  app.post('/api/bookings', (req, res) => {
+  app.post('/api/bookings', publicWriteRateLimiter, (req, res) => {
     try {
-      const data: BookingSubmission = req.body;
+      const data = pickFields<BookingSubmission>(req.body, BOOKING_SUBMISSION_FIELDS);
 
-      if (!data.packageId || !data.fullName || !data.email || !data.arrivalDate) {
+      const packageId = cleanString(data.packageId, 100);
+      const fullName = cleanString(data.fullName, 120);
+      const email = isValidEmail(data.email) ? String(data.email).trim().toLowerCase() : undefined;
+
+      if (!packageId || !fullName || !email || !isValidDate(data.arrivalDate)) {
         return res.status(400).json({
           success: false,
-          error: 'Missing mandatory fields (packageId, fullName, email, arrivalDate).',
+          error: 'Missing or invalid fields (packageId, fullName, email, arrivalDate as YYYY-MM-DD).',
         });
       }
 
-      const pkg = packagesDatabase.find((p) => p.id === data.packageId || p.slug === data.packageId);
-      const basePrice = pkg ? pkg.priceUSD : 500;
-      const participants = Number(data.participants) || 1;
+      const pkg = packagesDatabase.find((p) => p.id === packageId || p.slug === packageId);
+      if (!pkg) {
+        return res.status(400).json({ success: false, error: `Package '${packageId}' does not exist.` });
+      }
+
+      const basePrice = pkg.priceUSD;
+      const participants = Math.min(Math.max(Math.floor(Number(data.participants) || 1), 1), 20);
 
       // Calculate room price multiplier
       let roomMultiplier = 1;
@@ -622,10 +721,20 @@ async function startServer() {
       const refRandom = Math.floor(10000 + Math.random() * 90000);
 
       const newBooking: BookingRecord = {
-        ...data,
         id: `HYN-BK-${Date.now()}`,
         bookingRef: `HYN-${refRandom}`,
-        packageName: pkg ? pkg.title : data.packageName || 'Himalayan Yoga Package',
+        packageId,
+        packageName: pkg.title,
+        fullName,
+        email,
+        whatsappPhone: cleanString(data.whatsappPhone, 40) || '',
+        country: cleanString(data.country, 80) || '',
+        arrivalDate: data.arrivalDate,
+        roomType: pickEnum(data.roomType, ROOM_TYPES, 'Shared Sangha Room'),
+        dietaryPreference: pickEnum(data.dietaryPreference, DIETARY_PREFERENCES, 'Standard'),
+        experienceLevel: pickEnum(data.experienceLevel, EXPERIENCE_LEVELS, 'Beginner'),
+        airportPickup: Boolean(data.airportPickup),
+        specialNotes: cleanString(data.specialNotes, 1000) || '',
         participants,
         totalPriceUSD,
         status: 'confirmed',
@@ -640,13 +749,13 @@ async function startServer() {
         message: `Namaste ${newBooking.fullName}! Your reservation for '${newBooking.packageName}' has been securely confirmed at Raniban Sanctuary.`,
         booking: newBooking,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'POST /api/bookings', err);
     }
   });
 
   // UPDATE Booking (CRUD: Update status, details, notes)
-  app.put('/api/bookings/:id', (req, res) => {
+  app.put('/api/bookings/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = bookingsDatabase.findIndex((b) => b.id === id || b.bookingRef === id);
@@ -656,12 +765,21 @@ async function startServer() {
       }
 
       const existing = bookingsDatabase[index];
+      const patch = pickFields<BookingRecord>(req.body, BOOKING_EDITABLE_FIELDS);
+
+      if (patch.status !== undefined && !BOOKING_STATUSES.includes(patch.status)) {
+        return res.status(400).json({ success: false, error: `Invalid status. Allowed: ${BOOKING_STATUSES.join(', ')}.` });
+      }
+      if (patch.roomType !== undefined) patch.roomType = pickEnum(patch.roomType, ROOM_TYPES, existing.roomType);
+      if (patch.dietaryPreference !== undefined) patch.dietaryPreference = pickEnum(patch.dietaryPreference, DIETARY_PREFERENCES, existing.dietaryPreference);
+      if (patch.experienceLevel !== undefined) patch.experienceLevel = pickEnum(patch.experienceLevel, EXPERIENCE_LEVELS, existing.experienceLevel);
+
       const updated: BookingRecord = {
         ...existing,
-        ...req.body,
+        ...patch,
         id: existing.id,
         bookingRef: existing.bookingRef, // Keep reference immutable
-        totalPriceUSD: req.body.totalPriceUSD !== undefined ? Number(req.body.totalPriceUSD) : existing.totalPriceUSD,
+        totalPriceUSD: patch.totalPriceUSD !== undefined ? Number(patch.totalPriceUSD) : existing.totalPriceUSD,
       };
 
       bookingsDatabase[index] = updated;
@@ -672,13 +790,13 @@ async function startServer() {
         message: `Booking #${updated.bookingRef} updated successfully.`,
         booking: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'PUT /api/bookings/:id', err);
     }
   });
 
   // DELETE Booking (CRUD: Delete)
-  app.delete('/api/bookings/:id', (req, res) => {
+  app.delete('/api/bookings/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = bookingsDatabase.findIndex((b) => b.id === id || b.bookingRef === id);
@@ -695,8 +813,8 @@ async function startServer() {
         message: `Booking #${deleted.bookingRef} for ${deleted.fullName} has been removed.`,
         booking: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'DELETE /api/bookings/:id', err);
     }
   });
 
@@ -722,9 +840,10 @@ async function startServer() {
   });
 
   // CREATE Schedule Session (CRUD: Create)
-  app.post('/api/schedule', (req, res) => {
+  app.post('/api/schedule', authenticateAdmin, (req, res) => {
     try {
-      const { time, period, sessionName, instructor, description, focus, tag, nepaliName } = req.body;
+      const { time, period, sessionName, instructor, description, focus, tag, nepaliName } =
+        pickFields<ScheduleItem>(req.body, SCHEDULE_EDITABLE_FIELDS);
       if (!time || !sessionName) {
         return res.status(400).json({ success: false, error: 'Session time and sessionName are required.' });
       }
@@ -747,13 +866,13 @@ async function startServer() {
         message: `Schedule session '${newSession.sessionName}' added.`,
         session: newSession,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'POST /api/schedule', err);
     }
   });
 
   // UPDATE Schedule Session (CRUD: Update)
-  app.put('/api/schedule/:id', (req, res) => {
+  app.put('/api/schedule/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = scheduleDatabase.findIndex((s) => s.id === id);
@@ -764,7 +883,7 @@ async function startServer() {
 
       const updated: ScheduleItem = {
         ...scheduleDatabase[index],
-        ...req.body,
+        ...pickFields<ScheduleItem>(req.body, SCHEDULE_EDITABLE_FIELDS),
         id: scheduleDatabase[index].id,
       };
 
@@ -774,13 +893,13 @@ async function startServer() {
         message: `Session '${updated.sessionName}' updated.`,
         session: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'PUT /api/schedule/:id', err);
     }
   });
 
   // DELETE Schedule Session (CRUD: Delete)
-  app.delete('/api/schedule/:id', (req, res) => {
+  app.delete('/api/schedule/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = scheduleDatabase.findIndex((s) => s.id === id);
@@ -795,13 +914,13 @@ async function startServer() {
         message: `Session '${deleted.sessionName}' removed from timetable.`,
         session: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'DELETE /api/schedule/:id', err);
     }
   });
 
   // RESET Schedule to default
-  app.post('/api/schedule/reset', (req, res) => {
+  app.post('/api/schedule/reset', authenticateAdmin, (req, res) => {
     scheduleDatabase = JSON.parse(JSON.stringify(defaultSchedule));
     res.json({ success: true, message: 'Ashram schedule restored to authentic Raniban routine.' });
   });
@@ -810,8 +929,8 @@ async function startServer() {
   // 6. INQUIRIES CRUD (Create, Read, Update, Delete)
   // ==========================================
 
-  // READ All Inquiries
-  app.get('/api/inquiries', (req, res) => {
+  // READ All Inquiries — guest PII, admin only
+  app.get('/api/inquiries', authenticateAdmin, (req, res) => {
     const { status } = req.query;
     let list = [...inquiriesDatabase];
 
@@ -827,13 +946,17 @@ async function startServer() {
   });
 
   // CREATE Inquiry (CRUD: Create)
-  app.post('/api/inquiries', (req, res) => {
+  app.post('/api/inquiries', publicWriteRateLimiter, (req, res) => {
     try {
-      const { name, email, phone, interest, dates, message } = req.body;
+      const body = req.body ?? {};
+      const name = cleanString(body.name, 120);
+      const email = isValidEmail(body.email) ? String(body.email).trim().toLowerCase() : undefined;
+      const message = cleanString(body.message, 2000);
+
       if (!name || !email || !message) {
         return res.status(400).json({
           success: false,
-          error: 'Please provide name, email, and message.',
+          error: 'Please provide a name, a valid email, and a message.',
         });
       }
 
@@ -841,9 +964,9 @@ async function startServer() {
         id: `INQ-${Date.now()}`,
         name,
         email,
-        phone,
-        interest: interest || 'General Sanctuary Inquiry',
-        dates,
+        phone: cleanString(body.phone, 40),
+        interest: cleanString(body.interest, 200) || 'General Sanctuary Inquiry',
+        dates: cleanString(body.dates, 100),
         message,
         status: 'unread',
         createdAt: new Date().toISOString(),
@@ -857,13 +980,13 @@ async function startServer() {
         message: 'Your inquiry has been received with reverence. Guru Atma Swami or our ashram coordinator will connect with you via WhatsApp/Email shortly.',
         inquiry: newInquiry,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'POST /api/inquiries', err);
     }
   });
 
   // UPDATE Inquiry status / notes (CRUD: Update)
-  app.put('/api/inquiries/:id', (req, res) => {
+  app.put('/api/inquiries/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = inquiriesDatabase.findIndex((i) => i.id === id);
@@ -874,7 +997,7 @@ async function startServer() {
 
       const updated = {
         ...inquiriesDatabase[index],
-        ...req.body,
+        ...pickFields<InquirySubmission>(req.body, INQUIRY_EDITABLE_FIELDS),
         id: inquiriesDatabase[index].id,
       };
 
@@ -884,13 +1007,13 @@ async function startServer() {
         message: 'Inquiry updated successfully.',
         inquiry: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'PUT /api/inquiries/:id', err);
     }
   });
 
   // DELETE Inquiry (CRUD: Delete)
-  app.delete('/api/inquiries/:id', (req, res) => {
+  app.delete('/api/inquiries/:id', authenticateAdmin, (req, res) => {
     try {
       const { id } = req.params;
       const index = inquiriesDatabase.findIndex((i) => i.id === id);
@@ -905,8 +1028,8 @@ async function startServer() {
         message: `Inquiry from ${deleted.name} deleted.`,
         inquiry: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      return serverError(res, 'DELETE /api/inquiries/:id', err);
     }
   });
 
@@ -914,8 +1037,8 @@ async function startServer() {
   // 7. NEWSLETTER SANGHA CRUD
   // ==========================================
 
-  // READ Subscribers
-  app.get('/api/newsletter', (req, res) => {
+  // READ Subscribers — email list, admin only
+  app.get('/api/newsletter', authenticateAdmin, (req, res) => {
     res.json({
       success: true,
       count: newsletterSubscribers.length,
@@ -925,9 +1048,9 @@ async function startServer() {
   });
 
   // CREATE Subscriber (CRUD: Create)
-  app.post('/api/newsletter', (req, res) => {
-    const { email } = req.body;
-    if (!email || !email.includes('@')) {
+  app.post('/api/newsletter', publicWriteRateLimiter, (req, res) => {
+    const { email } = req.body ?? {};
+    if (!isValidEmail(email)) {
       return res.status(400).json({ success: false, error: 'Valid email is required.' });
     }
 
@@ -947,9 +1070,9 @@ async function startServer() {
   });
 
   // DELETE Subscriber (CRUD: Delete)
-  app.delete('/api/newsletter', (req, res) => {
-    const { email } = req.body;
-    if (!email) {
+  app.delete('/api/newsletter', authenticateAdmin, (req, res) => {
+    const { email } = req.body ?? {};
+    if (typeof email !== 'string' || !email.trim()) {
       return res.status(400).json({ success: false, error: 'Email parameter required.' });
     }
 
@@ -983,7 +1106,7 @@ async function startServer() {
     console.log(`🧘 Happy Yoga Nepal Full-Stack CRUD Engine Running`);
     console.log(`📍 Bind: http://0.0.0.0:${PORT}`);
     console.log(`🌿 Sanctuary: Raniban, Shivapuri Foothills, Kathmandu`);
-    console.log(`🔐 Admin: POST /api/admin/login (admin@happyyoganepal.com / RanibanAshram2026!)`);
+    console.log(`🔐 Admin: POST /api/admin/login (${ADMIN_ACCOUNTS.length} account(s) configured via environment)`);
     console.log(`⚡ Full CRUD APIs: /api/packages, /api/bookings, /api/schedule, /api/inquiries`);
     console.log(`====================================================`);
   });
