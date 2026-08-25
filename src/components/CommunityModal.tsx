@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Sparkles, CheckCircle2, Heart, Shield, Mail, User, Send } from 'lucide-react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalShell } from './ui/Modal';
 
 interface CommunityModalProps {
   isOpen: boolean;
@@ -14,16 +16,13 @@ export const CommunityModal: React.FC<CommunityModalProps> = ({ isOpen, onClose 
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'auto';
+    if (!isOpen) {
       setIsSubmitted(false);
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,16 +45,14 @@ export const CommunityModal: React.FC<CommunityModalProps> = ({ isOpen, onClose 
   const experienceLevels = ['Curious Beginner', 'Occasional Meditator', 'Daily Practitioner', 'Teacher / Guide'];
 
   return (
-    <div
-      id="community-signup-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/75 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="community-signup-modal-backdrop"
+      containerId="community-signup-modal-container"
+      backdropClassName="p-4 sm:p-6 bg-black/75 backdrop-blur-md"
+      containerClassName="max-w-lg bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200/90 overflow-hidden"
     >
-      <div
-        id="community-signup-modal-container"
-        className="relative w-full max-w-lg bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200/90 overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="relative px-6 sm:px-8 pt-8 pb-4 text-center border-b border-[#2C392D]/10 bg-gradient-to-b from-[#2C392D]/5 to-transparent">
           <button
@@ -218,7 +215,6 @@ export const CommunityModal: React.FC<CommunityModalProps> = ({ isOpen, onClose 
             </form>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

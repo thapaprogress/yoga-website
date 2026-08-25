@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { X, Heart, Shield, Mail, MapPin, Phone, Send, CheckCircle2, Award, Sparkles, Mountain, Compass } from 'lucide-react';
+import { Mail, MapPin, Phone, Send, CheckCircle2, Award, Sparkles, Mountain } from 'lucide-react';
+import { InquirySubmission } from '../types';
+import { apiFetch } from '../utils/api';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalCloseButton, ModalShell } from './ui/Modal';
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -21,28 +25,24 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
     message: '' 
   });
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
       setTab(initialTab);
     } else {
-      document.body.style.overflow = 'auto';
       setContactSubmitted(false);
     }
   }, [isOpen, initialTab]);
-
-  if (!isOpen) return null;
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch('/api/inquiries', {
+      const { data } = await apiFetch<{ inquiry: InquirySubmission }>('/api/inquiries', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: formData,
       });
-      const data = await res.json();
       setServerMsg(data.message || 'Your inquiry has been received by Raniban Sanctuary.');
       setContactSubmitted(true);
     } catch {
@@ -54,16 +54,13 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
   };
 
   return (
-    <div
-      id="about-contact-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="about-contact-modal-backdrop"
+      containerId="about-contact-modal-container"
+      containerClassName="max-w-4xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[90vh]"
     >
-      <div
-        id="about-contact-modal-container"
-        className="relative w-full max-w-4xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-[#2C392D]/10 bg-white/70">
           <div className="flex items-center gap-3">
             <button
@@ -89,12 +86,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
             </button>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <ModalCloseButton onClick={onClose} />
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6">
@@ -250,7 +242,6 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, initial
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

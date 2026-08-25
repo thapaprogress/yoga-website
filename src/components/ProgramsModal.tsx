@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { X, CheckCircle2, Star, Clock, Calendar, ArrowRight, UserCheck, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Star, Clock, Calendar, ArrowRight, UserCheck, ShieldCheck } from 'lucide-react';
 import { Program } from '../types';
 import { wellnessPrograms } from '../data/programsData';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalEyebrowHeader, ModalShell } from './ui/Modal';
 
 interface ProgramsModalProps {
   isOpen: boolean;
@@ -15,16 +17,13 @@ export const ProgramsModal: React.FC<ProgramsModalProps> = ({ isOpen, onClose })
   const [filterDays, setFilterDays] = useState<number | 'all'>('all');
   const [isSuccessNotification, setIsSuccessNotification] = useState(false);
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'auto';
+    if (!isOpen) {
       setIsSuccessNotification(false);
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const filteredPrograms = filterDays === 'all' 
     ? wellnessPrograms 
@@ -36,41 +35,21 @@ export const ProgramsModal: React.FC<ProgramsModalProps> = ({ isOpen, onClose })
   };
 
   return (
-    <div
-      id="programs-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="programs-modal-backdrop"
+      containerId="programs-modal-container"
+      containerClassName="max-w-5xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200/80 overflow-hidden flex flex-col max-h-[90vh]"
     >
-      <div
-        id="programs-modal-container"
-        className="relative w-full max-w-5xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200/80 overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Modal Top Bar */}
-        <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-[#2C392D]/10 bg-white/70">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold tracking-widest uppercase text-[#39493A]">
-                Mindful Curriculum
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-[#2C392D]/10 text-[#2C392D] text-[10px] font-medium">
-                Live & Guided
-              </span>
-            </div>
-            <h2 className="font-serif text-2xl sm:text-3xl text-[#202920] font-normal mt-0.5">
-              Explore Guided Wellness Programs
-            </h2>
-          </div>
-
-          <button
-            id="close-programs-modal-btn"
-            onClick={onClose}
-            className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
-            aria-label="Close Programs Explorer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+      <ModalEyebrowHeader
+        eyebrow="Mindful Curriculum"
+        pill="Live & Guided"
+        title="Explore Guided Wellness Programs"
+        onClose={onClose}
+        closeButtonId="close-programs-modal-btn"
+        closeAriaLabel="Close Programs Explorer"
+      />
 
         {/* Filter Pills */}
         <div className="px-6 sm:px-8 py-3 bg-stone-100/60 border-b border-[#2C392D]/5 flex items-center gap-2 overflow-x-auto">
@@ -247,7 +226,6 @@ export const ProgramsModal: React.FC<ProgramsModalProps> = ({ isOpen, onClose })
             </div>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

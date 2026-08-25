@@ -15,14 +15,13 @@ import {
   Volume2, 
   Compass, 
   UserCheck,
-  Coffee,
-  Sun,
-  Sunset,
-  Moon,
   Lock
 } from 'lucide-react';
-import { YogaPackage, ScheduleItem, ModalType } from '../types';
+import { YogaPackage, ScheduleItem, ModalType, RoomType } from '../types';
 import { happyYogaPackages, dailyAshramSchedule } from '../data/happyYogaData';
+import { apiFetch, fetchPackagesWithFallback, fetchScheduleWithFallback } from '../utils/api';
+import { calculateBookingTotalUSD } from '../utils/pricing';
+import { SchedulePeriodIcon } from './ui/SchedulePeriodIcon';
 
 interface OnPageSectionsProps {
   onOpenBooking: (pkg?: YogaPackage) => void;
@@ -41,36 +40,18 @@ export const OnPageSections: React.FC<OnPageSectionsProps> = ({
 
   // Fetch live packages & schedule from backend API
   useEffect(() => {
-    fetch('/api/packages')
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setPackages(data);
-        }
-      })
-      .catch((err) => console.log('Using static package data fallback:', err));
-
-    fetch('/api/schedule')
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setSchedule(data);
-        }
-      })
-      .catch((err) => console.log('Using static schedule data fallback:', err));
+    fetchPackagesWithFallback().then(setPackages);
+    fetchScheduleWithFallback().then(setSchedule);
   }, []);
 
   // Quick In-Page Booking Calculator
   const [calcPackageId, setCalcPackageId] = useState('ttc-200hr');
   const [calcGuests, setCalcGuests] = useState(1);
-  const [calcRoom, setCalcRoom] = useState<'Shared Sangha Room' | 'Private Himalayan Room' | 'Deluxe Mountain Cottage'>('Private Himalayan Room');
+  const [calcRoom, setCalcRoom] = useState<RoomType>('Private Himalayan Room');
   const [calcPickup, setCalcPickup] = useState(true);
 
   const selectedPkg = packages.find((p) => p.id === calcPackageId) || packages[0] || happyYogaPackages[0];
-  let roomMult = 1;
-  if (calcRoom === 'Private Himalayan Room') roomMult = 1.15;
-  if (calcRoom === 'Deluxe Mountain Cottage') roomMult = 1.35;
-  const estimatedTotal = Math.round((selectedPkg?.priceUSD || 1450) * calcGuests * roomMult);
+  const estimatedTotal = calculateBookingTotalUSD(selectedPkg?.priceUSD || 1450, calcGuests, calcRoom);
 
   const filteredPackages = selectedCategory === 'all'
     ? packages
@@ -80,26 +61,14 @@ export const OnPageSections: React.FC<OnPageSectionsProps> = ({
     e.preventDefault();
     if (!emailSub) return;
     try {
-      const res = await fetch('/api/newsletter', {
+      const { data } = await apiFetch('/api/newsletter', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailSub }),
+        body: { email: emailSub },
       });
-      const data = await res.json();
       setSubStatus(data.message || 'Subscribed successfully!');
       setEmailSub('');
     } catch {
       setSubStatus('Thank you for joining our Sangha circle!');
-    }
-  };
-
-  const getScheduleIcon = (period: string) => {
-    switch (period) {
-      case 'Morning': return <Sun className="w-4 h-4 text-amber-600" />;
-      case 'Midday': return <Coffee className="w-4 h-4 text-stone-600" />;
-      case 'Afternoon': return <Sunset className="w-4 h-4 text-orange-600" />;
-      case 'Evening': return <Moon className="w-4 h-4 text-indigo-500" />;
-      default: return <Clock className="w-4 h-4 text-[#2C392D]" />;
     }
   };
 
@@ -468,7 +437,7 @@ export const OnPageSections: React.FC<OnPageSectionsProps> = ({
               className="p-5 rounded-2xl bg-white border border-stone-200/90 shadow-xs hover:shadow-md transition-all flex items-start gap-4"
             >
               <div className="p-2.5 rounded-xl bg-stone-100 text-[#2C392D] shrink-0 mt-0.5">
-                {getScheduleIcon(item.period)}
+                <SchedulePeriodIcon period={item.period} tone="page" />
               </div>
 
               <div className="space-y-1 flex-1">

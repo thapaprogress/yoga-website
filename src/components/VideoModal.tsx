@@ -1,5 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { X, Play, Pause, Volume2, VolumeX, Maximize, RotateCcw, Sparkles } from 'lucide-react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalShell } from './ui/Modal';
 
 interface VideoModalProps {
   isOpen: boolean;
@@ -16,24 +18,20 @@ export const VideoModal: React.FC<VideoModalProps> = ({ isOpen, onClose }) => {
   const [duration, setDuration] = useState(0);
   const [selectedBreathTempo, setSelectedBreathTempo] = useState<'4-7-8 Relax' | 'Box 4-4-4' | 'Free Flow'>('4-7-8 Relax');
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
       const v = videoRef.current;
       if (v) {
         v.currentTime = 0;
         v.play().catch(() => {});
         setIsPlaying(true);
       }
-    } else {
-      document.body.style.overflow = 'auto';
-      if (videoRef.current) {
-        videoRef.current.pause();
-      }
+    } else if (videoRef.current) {
+      videoRef.current.pause();
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const togglePlay = () => {
     if (!videoRef.current) return;
@@ -75,16 +73,14 @@ export const VideoModal: React.FC<VideoModalProps> = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div 
-      id="video-preview-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 md:p-10 bg-black/85 backdrop-blur-xl animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="video-preview-modal-backdrop"
+      containerId="video-preview-modal-content"
+      backdropClassName="p-3 sm:p-6 md:p-10 bg-black/85 backdrop-blur-xl"
+      containerClassName="max-w-5xl bg-[#1A241C] border border-[#2C392D]/40 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
     >
-      <div 
-        id="video-preview-modal-content"
-        className="relative w-full max-w-5xl bg-[#1A241C] border border-[#2C392D]/40 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-[#162017]">
           <div className="flex items-center gap-3">
@@ -204,7 +200,6 @@ export const VideoModal: React.FC<VideoModalProps> = ({ isOpen, onClose }) => {
             ))}
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };
