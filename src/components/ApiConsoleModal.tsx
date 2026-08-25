@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { X, Play, RefreshCw, Terminal, CheckCircle2, AlertCircle, Copy, Database, Server, Code } from 'lucide-react';
+import { jsonRequestInit } from '../utils/api';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
+import { ModalShell } from './ui/Modal';
 
 interface ApiConsoleModalProps {
   isOpen: boolean;
@@ -10,10 +14,10 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
   const [activeEndpoint, setActiveEndpoint] = useState<string>('GET /api/health');
   const [responseStatus, setResponseStatus] = useState<number | null>(null);
   const [responseHeaders, setResponseHeaders] = useState<Record<string, string>>({});
-  const [responseData, setResponseData] = useState<any>(null);
+  const [responseData, setResponseData] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyToClipboard();
 
   // Custom request inputs
   const [customCategory, setCustomCategory] = useState('all');
@@ -33,16 +37,13 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
     { method: 'POST', path: '/api/newsletter', title: 'Subscribe to Sangha', desc: 'Register email for breath & mantra guide' },
   ];
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
       executeRequest('GET /api/health');
-    } else {
-      document.body.style.overflow = 'auto';
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const executeRequest = async (endpointKey: string) => {
     setActiveEndpoint(endpointKey);
@@ -70,45 +71,33 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
         url = '/api/bookings';
       } else if (endpointKey === 'POST /api/bookings') {
         url = '/api/bookings';
-        options = {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            packageId: bookingPackageId,
-            fullName: bookingName,
-            email: bookingEmail,
-            whatsappPhone: '+977 9841000000',
-            country: 'Nepal',
-            arrivalDate: '2026-10-01',
-            participants: 1,
-            roomType: 'Private Himalayan Room',
-            dietaryPreference: 'Sattvic Vegetarian',
-            experienceLevel: 'Intermediate',
-            airportPickup: true,
-            specialNotes: 'Direct API Test Reservation from Happy Yoga Console',
-          }),
-        };
+        options = jsonRequestInit({
+          packageId: bookingPackageId,
+          fullName: bookingName,
+          email: bookingEmail,
+          whatsappPhone: '+977 9841000000',
+          country: 'Nepal',
+          arrivalDate: '2026-10-01',
+          participants: 1,
+          roomType: 'Private Himalayan Room',
+          dietaryPreference: 'Sattvic Vegetarian',
+          experienceLevel: 'Intermediate',
+          airportPickup: true,
+          specialNotes: 'Direct API Test Reservation from Happy Yoga Console',
+        });
       } else if (endpointKey === 'POST /api/inquiries') {
         url = '/api/inquiries';
-        options = {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: 'Prajwal Thapa',
-            email: 'thapaprogress15@gmail.com',
-            phone: '+977 9812345678',
-            interest: '500-Hour Advanced YTT & Sound Healing Certification',
-            dates: 'November 2026',
-            message: 'Inquiring about master teacher training accommodations at Raniban shala.',
-          }),
-        };
+        options = jsonRequestInit({
+          name: 'Prajwal Thapa',
+          email: 'thapaprogress15@gmail.com',
+          phone: '+977 9812345678',
+          interest: '500-Hour Advanced YTT & Sound Healing Certification',
+          dates: 'November 2026',
+          message: 'Inquiring about master teacher training accommodations at Raniban shala.',
+        });
       } else if (endpointKey === 'POST /api/newsletter') {
         url = '/api/newsletter';
-        options = {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: 'sangha.seeker@happyyoganepal.com' }),
-        };
+        options = jsonRequestInit({ email: 'sangha.seeker@happyyoganepal.com' });
       }
 
       const res = await fetch(url, options);
@@ -118,9 +107,9 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
 
       const json = await res.json();
       setResponseData(json);
-    } catch (err: any) {
+    } catch (err) {
       setResponseStatus(500);
-      setResponseData({ error: err.message || 'Failed to communicate with Express API.' });
+      setResponseData({ error: (err as Error).message || 'Failed to communicate with Express API.' });
     } finally {
       setLoading(false);
     }
@@ -128,23 +117,19 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
 
   const handleCopy = () => {
     if (responseData) {
-      navigator.clipboard.writeText(JSON.stringify(responseData, null, 2));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      copy(JSON.stringify(responseData, null, 2));
     }
   };
 
   return (
-    <div
-      id="api-console-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="api-console-modal-backdrop"
+      containerId="api-console-modal-container"
+      backdropClassName="p-3 sm:p-6 bg-black/85 backdrop-blur-md"
+      containerClassName="max-w-5xl bg-[#131914] text-stone-200 rounded-3xl shadow-2xl border border-stone-800 overflow-hidden flex flex-col max-h-[92vh]"
     >
-      <div
-        id="api-console-modal-container"
-        className="relative w-full max-w-5xl bg-[#131914] text-stone-200 rounded-3xl shadow-2xl border border-stone-800 overflow-hidden flex flex-col max-h-[92vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Top Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-stone-800 bg-[#1A221C]">
           <div className="flex items-center gap-3">
@@ -373,7 +358,6 @@ export const ApiConsoleModal: React.FC<ApiConsoleModalProps> = ({ isOpen, onClos
             </div>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

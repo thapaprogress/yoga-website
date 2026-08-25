@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  X, 
   Search, 
-  Filter, 
   Star, 
   Clock, 
   MapPin, 
@@ -19,6 +17,9 @@ import {
 } from 'lucide-react';
 import { YogaPackage, PackageCategory } from '../types';
 import { happyYogaPackages } from '../data/happyYogaData';
+import { filterPackages } from '../utils/filters';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalIconHeader, ModalShell } from './ui/Modal';
 
 interface PackagesExplorerModalProps {
   isOpen: boolean;
@@ -38,63 +39,32 @@ export const PackagesExplorerModal: React.FC<PackagesExplorerModalProps> = ({
   const [selectedPackage, setSelectedPackage] = useState<YogaPackage | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'itinerary' | 'inclusions' | 'instructor'>('overview');
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
       setCategory(initialCategory);
       setSelectedPackage(null);
-    } else {
-      document.body.style.overflow = 'auto';
     }
   }, [isOpen, initialCategory]);
 
-  if (!isOpen) return null;
-
-  const filteredPackages = happyYogaPackages.filter((pkg) => {
-    const matchesCategory = category === 'all' || pkg.category === category;
-    const q = searchQuery.toLowerCase();
-    const matchesSearch =
-      pkg.title.toLowerCase().includes(q) ||
-      pkg.description.toLowerCase().includes(q) ||
-      pkg.location.toLowerCase().includes(q) ||
-      pkg.highlights.some((h) => h.toLowerCase().includes(q));
-    return matchesCategory && matchesSearch;
-  });
+  const filteredPackages = filterPackages(happyYogaPackages, { category, search: searchQuery });
 
   return (
-    <div
-      id="packages-explorer-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="packages-explorer-backdrop"
+      containerId="packages-explorer-container"
+      backdropClassName="p-3 sm:p-6 bg-black/80 backdrop-blur-md"
+      containerClassName="max-w-6xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92vh]"
     >
-      <div
-        id="packages-explorer-container"
-        className="relative w-full max-w-6xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-stone-200 bg-white/80">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-[#2C392D]/10 text-[#2C392D]">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#202920]">
-                Happy Yoga Nepal • Certified Offerings
-              </h2>
-              <p className="text-xs text-stone-500 font-sans">
-                Authentic Classical Hatha, 200h/500h Teacher Trainings, Sacred Pharping & Himalayan Treks
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+      <ModalIconHeader
+        icon={<Sparkles className="w-5 h-5" />}
+        title="Happy Yoga Nepal • Certified Offerings"
+        subtitle="Authentic Classical Hatha, 200h/500h Teacher Trainings, Sacred Pharping & Himalayan Treks"
+        onClose={onClose}
+      />
 
         {/* Content Area: Split View if Detail Selected, or Full Grid */}
         {selectedPackage ? (
@@ -416,7 +386,6 @@ export const PackagesExplorerModal: React.FC<PackagesExplorerModalProps> = ({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </ModalShell>
   );
 };

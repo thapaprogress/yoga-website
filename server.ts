@@ -11,13 +11,23 @@ import {
   AdminStats,
   AdminUser
 } from './src/types';
+import {
+  badRequest,
+  calculateRevenueUSD,
+  cloneSeedData,
+  getAdminToken,
+  notFound,
+  route,
+} from './src/server/apiHelpers';
+import { calculateBookingTotalUSD, usdToNpr } from './src/utils/pricing';
+import { filterPackages, filterScheduleByPeriod, matchesBookingSearch } from './src/utils/filters';
 
 // ==========================================
 // IN-MEMORY LIVE DATABASES (CRUD Enabled)
 // ==========================================
 
-let packagesDatabase: YogaPackage[] = JSON.parse(JSON.stringify(defaultPackages));
-let scheduleDatabase: ScheduleItem[] = JSON.parse(JSON.stringify(defaultSchedule));
+let packagesDatabase: YogaPackage[] = cloneSeedData(defaultPackages);
+let scheduleDatabase: ScheduleItem[] = cloneSeedData(defaultSchedule);
 
 let bookingsDatabase: BookingRecord[] = [
   {
@@ -151,8 +161,7 @@ const ADMIN_ACCOUNTS = [
 
 // Helper to authenticate
 function authenticateAdmin(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : req.headers['x-admin-token'] as string;
+  const token = getAdminToken(req);
 
   if (!token || !activeAdminSessions.has(token)) {
     // In dev mode, we can also allow header bypass for rapid testing if token is "mock-admin-token"
@@ -187,9 +196,7 @@ async function startServer() {
   // 1. HEALTH & METADATA
   // ==========================================
   app.get('/api/health', (req, res) => {
-    const totalRev = bookingsDatabase
-      .filter((b) => b.status === 'confirmed' || b.status === 'completed')
-      .reduce((sum, b) => sum + (b.totalPriceUSD || 0), 0);
+    const totalRev = calculateRevenueUSD(bookingsDatabase);
 
     res.json({
       status: 'ok',
@@ -305,8 +312,7 @@ async function startServer() {
 
   // GET Verify Token
   app.get('/api/admin/verify', (req, res) => {
-    const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : req.headers['x-admin-token'] as string;
+    const token = getAdminToken(req);
 
     if (token && activeAdminSessions.has(token)) {
       const user = activeAdminSessions.get(token);
@@ -331,8 +337,7 @@ async function startServer() {
 
   // POST Admin Logout
   app.post('/api/admin/logout', (req, res) => {
-    const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : req.headers['x-admin-token'] as string;
+    const token = getAdminToken(req);
     if (token) {
       activeAdminSessions.delete(token);
     }
@@ -341,9 +346,7 @@ async function startServer() {
 
   // GET Admin Overview Stats
   app.get('/api/admin/stats', (req, res) => {
-    const totalRev = bookingsDatabase
-      .filter((b) => b.status === 'confirmed' || b.status === 'completed')
-      .reduce((sum, b) => sum + (b.totalPriceUSD || 0), 0);
+    const totalRev = calculateRevenueUSD(bookingsDatabase);
 
     const confirmedCount = bookingsDatabase.filter((b) => b.status === 'confirmed').length;
     const pendingCount = bookingsDatabase.filter((b) => b.status === 'pending').length;
@@ -371,23 +374,10 @@ async function startServer() {
   // READ All Packages
   app.get('/api/packages', (req, res) => {
     const { category, search } = req.query;
-    let results = [...packagesDatabase];
-
-    if (category && category !== 'all') {
-      results = results.filter((pkg) => pkg.category === category);
-    }
-
-    if (search && typeof search === 'string') {
-      const q = search.toLowerCase();
-      results = results.filter(
-        (pkg) =>
-          pkg.title.toLowerCase().includes(q) ||
-          pkg.description.toLowerCase().includes(q) ||
-          pkg.location.toLowerCase().includes(q) ||
-          (pkg.nepaliTitle && pkg.nepaliTitle.toLowerCase().includes(q)) ||
-          pkg.highlights.some((h) => h.toLowerCase().includes(q))
-      );
-    }
+    const results = filterPackages(packagesDatabase, {
+      category: typeof category === 'string' ? category : undefined,
+      search: typeof search === 'string' ? search : undefined,
+    });
 
     res.json({
       success: true,
@@ -403,21 +393,17 @@ async function startServer() {
     const pkg = packagesDatabase.find((p) => p.id === id || p.slug === id);
 
     if (!pkg) {
-      return res.status(404).json({
-        success: false,
-        error: `Package '${id}' not found at Happy Yoga Nepal.`,
-      });
+      return notFound(res, `Package '${id}' not found at Happy Yoga Nepal.`);
     }
 
     res.json({ success: true, package: pkg });
   });
 
   // CREATE New Package (CRUD: Create)
-  app.post('/api/packages', (req, res) => {
-    try {
+  app.post('/api/packages', route((req, res) => {
       const body = req.body;
       if (!body.title || !body.priceUSD) {
-        return res.status(400).json({ success: false, error: 'Package title and priceUSD are required.' });
+        return badRequest(res, 'Package title and priceUSD are required.');
       }
 
       const slug = body.slug || body.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
@@ -434,7 +420,7 @@ async function startServer() {
         location: body.location || 'Raniban Sanctuary, Kathmandu (1,550m)',
         altitude: body.altitude || '1,550m',
         priceUSD: Number(body.priceUSD) || 750,
-        priceNPR: Number(body.priceNPR) || Math.round(Number(body.priceUSD || 750) * 134),
+        priceNPR: Number(body.priceNPR) || usdToNpr(Number(body.priceUSD || 750)),
         badge: body.badge || 'New Ashram Offering',
         rating: Number(body.rating) || 5.0,
         reviewsCount: Number(body.reviewsCount) || 1,
@@ -481,19 +467,15 @@ async function startServer() {
         message: `Package '${newPackage.title}' created successfully!`,
         package: newPackage,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // UPDATE Package (CRUD: Update)
-  app.put('/api/packages/:id', (req, res) => {
-    try {
+  app.put('/api/packages/:id', route((req, res) => {
       const { id } = req.params;
       const index = packagesDatabase.findIndex((p) => p.id === id || p.slug === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Package '${id}' not found.` });
+        return notFound(res, `Package '${id}' not found.`);
       }
 
       const existing = packagesDatabase[index];
@@ -502,7 +484,7 @@ async function startServer() {
         ...req.body,
         id: existing.id, // Preserve ID
         priceUSD: req.body.priceUSD !== undefined ? Number(req.body.priceUSD) : existing.priceUSD,
-        priceNPR: req.body.priceNPR !== undefined ? Number(req.body.priceNPR) : Math.round((Number(req.body.priceUSD) || existing.priceUSD) * 134),
+        priceNPR: req.body.priceNPR !== undefined ? Number(req.body.priceNPR) : usdToNpr(Number(req.body.priceUSD) || existing.priceUSD),
         days: req.body.days !== undefined ? Number(req.body.days) : existing.days,
       };
 
@@ -514,19 +496,15 @@ async function startServer() {
         message: `Package '${updated.title}' updated successfully.`,
         package: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // DELETE Package (CRUD: Delete)
-  app.delete('/api/packages/:id', (req, res) => {
-    try {
+  app.delete('/api/packages/:id', route((req, res) => {
       const { id } = req.params;
       const index = packagesDatabase.findIndex((p) => p.id === id || p.slug === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Package '${id}' not found.` });
+        return notFound(res, `Package '${id}' not found.`);
       }
 
       const deleted = packagesDatabase.splice(index, 1)[0];
@@ -537,14 +515,11 @@ async function startServer() {
         message: `Package '${deleted.title}' deleted from Happy Yoga Nepal catalogue.`,
         package: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // RESET Packages to default seed
   app.post('/api/packages/reset', (req, res) => {
-    packagesDatabase = JSON.parse(JSON.stringify(defaultPackages));
+    packagesDatabase = cloneSeedData(defaultPackages);
     res.json({ success: true, message: 'Packages reset to default Himalayan catalog.', count: packagesDatabase.length });
   });
 
@@ -567,15 +542,7 @@ async function startServer() {
       list = list.filter((b) => b.status === status);
     }
     if (search && typeof search === 'string') {
-      const q = search.toLowerCase();
-      list = list.filter(
-        (b) =>
-          b.fullName.toLowerCase().includes(q) ||
-          b.email.toLowerCase().includes(q) ||
-          b.packageName.toLowerCase().includes(q) ||
-          b.bookingRef.toLowerCase().includes(q) ||
-          b.country.toLowerCase().includes(q)
-      );
+      list = list.filter((b) => matchesBookingSearch(b, search));
     }
 
     res.json({
@@ -591,34 +558,25 @@ async function startServer() {
     const booking = bookingsDatabase.find((b) => b.id === id || b.bookingRef === id);
 
     if (!booking) {
-      return res.status(404).json({ success: false, error: `Booking '${id}' not found.` });
+      return notFound(res, `Booking '${id}' not found.`);
     }
 
     res.json({ success: true, booking });
   });
 
   // CREATE New Booking (CRUD: Create)
-  app.post('/api/bookings', (req, res) => {
-    try {
+  app.post('/api/bookings', route((req, res) => {
       const data: BookingSubmission = req.body;
 
       if (!data.packageId || !data.fullName || !data.email || !data.arrivalDate) {
-        return res.status(400).json({
-          success: false,
-          error: 'Missing mandatory fields (packageId, fullName, email, arrivalDate).',
-        });
+        return badRequest(res, 'Missing mandatory fields (packageId, fullName, email, arrivalDate).');
       }
 
       const pkg = packagesDatabase.find((p) => p.id === data.packageId || p.slug === data.packageId);
       const basePrice = pkg ? pkg.priceUSD : 500;
       const participants = Number(data.participants) || 1;
 
-      // Calculate room price multiplier
-      let roomMultiplier = 1;
-      if (data.roomType === 'Private Himalayan Room') roomMultiplier = 1.15;
-      if (data.roomType === 'Deluxe Mountain Cottage') roomMultiplier = 1.35;
-
-      const totalPriceUSD = Math.round(basePrice * participants * roomMultiplier);
+      const totalPriceUSD = calculateBookingTotalUSD(basePrice, participants, data.roomType);
       const refRandom = Math.floor(10000 + Math.random() * 90000);
 
       const newBooking: BookingRecord = {
@@ -640,19 +598,15 @@ async function startServer() {
         message: `Namaste ${newBooking.fullName}! Your reservation for '${newBooking.packageName}' has been securely confirmed at Raniban Sanctuary.`,
         booking: newBooking,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // UPDATE Booking (CRUD: Update status, details, notes)
-  app.put('/api/bookings/:id', (req, res) => {
-    try {
+  app.put('/api/bookings/:id', route((req, res) => {
       const { id } = req.params;
       const index = bookingsDatabase.findIndex((b) => b.id === id || b.bookingRef === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Booking '${id}' not found.` });
+        return notFound(res, `Booking '${id}' not found.`);
       }
 
       const existing = bookingsDatabase[index];
@@ -672,19 +626,15 @@ async function startServer() {
         message: `Booking #${updated.bookingRef} updated successfully.`,
         booking: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // DELETE Booking (CRUD: Delete)
-  app.delete('/api/bookings/:id', (req, res) => {
-    try {
+  app.delete('/api/bookings/:id', route((req, res) => {
       const { id } = req.params;
       const index = bookingsDatabase.findIndex((b) => b.id === id || b.bookingRef === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Booking '${id}' not found.` });
+        return notFound(res, `Booking '${id}' not found.`);
       }
 
       const deleted = bookingsDatabase.splice(index, 1)[0];
@@ -695,10 +645,7 @@ async function startServer() {
         message: `Booking #${deleted.bookingRef} for ${deleted.fullName} has been removed.`,
         booking: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // ==========================================
   // 5. ASHRAM SCHEDULE CRUD
@@ -707,11 +654,10 @@ async function startServer() {
   // READ Schedule
   app.get('/api/schedule', (req, res) => {
     const { period } = req.query;
-    let list = [...scheduleDatabase];
-
-    if (period && period !== 'All') {
-      list = list.filter((s) => s.period.toLowerCase() === String(period).toLowerCase());
-    }
+    const list = filterScheduleByPeriod(
+      scheduleDatabase,
+      typeof period === 'string' ? period : undefined
+    );
 
     res.json({
       success: true,
@@ -722,11 +668,10 @@ async function startServer() {
   });
 
   // CREATE Schedule Session (CRUD: Create)
-  app.post('/api/schedule', (req, res) => {
-    try {
+  app.post('/api/schedule', route((req, res) => {
       const { time, period, sessionName, instructor, description, focus, tag, nepaliName } = req.body;
       if (!time || !sessionName) {
-        return res.status(400).json({ success: false, error: 'Session time and sessionName are required.' });
+        return badRequest(res, 'Session time and sessionName are required.');
       }
 
       const newSession: ScheduleItem = {
@@ -747,19 +692,15 @@ async function startServer() {
         message: `Schedule session '${newSession.sessionName}' added.`,
         session: newSession,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // UPDATE Schedule Session (CRUD: Update)
-  app.put('/api/schedule/:id', (req, res) => {
-    try {
+  app.put('/api/schedule/:id', route((req, res) => {
       const { id } = req.params;
       const index = scheduleDatabase.findIndex((s) => s.id === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Session '${id}' not found.` });
+        return notFound(res, `Session '${id}' not found.`);
       }
 
       const updated: ScheduleItem = {
@@ -774,19 +715,15 @@ async function startServer() {
         message: `Session '${updated.sessionName}' updated.`,
         session: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // DELETE Schedule Session (CRUD: Delete)
-  app.delete('/api/schedule/:id', (req, res) => {
-    try {
+  app.delete('/api/schedule/:id', route((req, res) => {
       const { id } = req.params;
       const index = scheduleDatabase.findIndex((s) => s.id === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Session '${id}' not found.` });
+        return notFound(res, `Session '${id}' not found.`);
       }
 
       const deleted = scheduleDatabase.splice(index, 1)[0];
@@ -795,14 +732,11 @@ async function startServer() {
         message: `Session '${deleted.sessionName}' removed from timetable.`,
         session: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // RESET Schedule to default
   app.post('/api/schedule/reset', (req, res) => {
-    scheduleDatabase = JSON.parse(JSON.stringify(defaultSchedule));
+    scheduleDatabase = cloneSeedData(defaultSchedule);
     res.json({ success: true, message: 'Ashram schedule restored to authentic Raniban routine.' });
   });
 
@@ -827,14 +761,10 @@ async function startServer() {
   });
 
   // CREATE Inquiry (CRUD: Create)
-  app.post('/api/inquiries', (req, res) => {
-    try {
+  app.post('/api/inquiries', route((req, res) => {
       const { name, email, phone, interest, dates, message } = req.body;
       if (!name || !email || !message) {
-        return res.status(400).json({
-          success: false,
-          error: 'Please provide name, email, and message.',
-        });
+        return badRequest(res, 'Please provide name, email, and message.');
       }
 
       const newInquiry: InquirySubmission = {
@@ -857,19 +787,15 @@ async function startServer() {
         message: 'Your inquiry has been received with reverence. Guru Atma Swami or our ashram coordinator will connect with you via WhatsApp/Email shortly.',
         inquiry: newInquiry,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // UPDATE Inquiry status / notes (CRUD: Update)
-  app.put('/api/inquiries/:id', (req, res) => {
-    try {
+  app.put('/api/inquiries/:id', route((req, res) => {
       const { id } = req.params;
       const index = inquiriesDatabase.findIndex((i) => i.id === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Inquiry '${id}' not found.` });
+        return notFound(res, `Inquiry '${id}' not found.`);
       }
 
       const updated = {
@@ -884,19 +810,15 @@ async function startServer() {
         message: 'Inquiry updated successfully.',
         inquiry: updated,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // DELETE Inquiry (CRUD: Delete)
-  app.delete('/api/inquiries/:id', (req, res) => {
-    try {
+  app.delete('/api/inquiries/:id', route((req, res) => {
       const { id } = req.params;
       const index = inquiriesDatabase.findIndex((i) => i.id === id);
 
       if (index === -1) {
-        return res.status(404).json({ success: false, error: `Inquiry '${id}' not found.` });
+        return notFound(res, `Inquiry '${id}' not found.`);
       }
 
       const deleted = inquiriesDatabase.splice(index, 1)[0];
@@ -905,10 +827,7 @@ async function startServer() {
         message: `Inquiry from ${deleted.name} deleted.`,
         inquiry: deleted,
       });
-    } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
-    }
-  });
+  }));
 
   // ==========================================
   // 7. NEWSLETTER SANGHA CRUD
@@ -928,7 +847,7 @@ async function startServer() {
   app.post('/api/newsletter', (req, res) => {
     const { email } = req.body;
     if (!email || !email.includes('@')) {
-      return res.status(400).json({ success: false, error: 'Valid email is required.' });
+      return badRequest(res, 'Valid email is required.');
     }
 
     const emailClean = email.toLowerCase().trim();
@@ -950,7 +869,7 @@ async function startServer() {
   app.delete('/api/newsletter', (req, res) => {
     const { email } = req.body;
     if (!email) {
-      return res.status(400).json({ success: false, error: 'Email parameter required.' });
+      return badRequest(res, 'Email parameter required.');
     }
 
     const index = newsletterSubscribers.findIndex((s) => s.email === email.toLowerCase().trim());

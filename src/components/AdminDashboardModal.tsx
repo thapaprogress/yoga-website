@@ -39,6 +39,10 @@ import {
   AdminStats, 
   AdminUser 
 } from '../types';
+import { apiFetch, apiRequest } from '../utils/api';
+import { matchesBookingSearch } from '../utils/filters';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalShell } from './ui/Modal';
 
 interface AdminDashboardModalProps {
   isOpen: boolean;
@@ -98,24 +102,22 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     if (!token) return;
     setLoadingData(true);
     try {
-      const headers = { 'Authorization': `Bearer ${token}` };
-
       // Parallel data fetching
       const [statsRes, bookingsRes, packagesRes, scheduleRes, inqRes, subRes] = await Promise.all([
-        fetch('/api/admin/stats', { headers }).then((r) => r.json()),
-        fetch('/api/bookings', { headers }).then((r) => r.json()),
-        fetch('/api/packages').then((r) => r.json()),
-        fetch('/api/schedule').then((r) => r.json()),
-        fetch('/api/inquiries').then((r) => r.json()),
-        fetch('/api/newsletter').then((r) => r.json()),
+        apiFetch<{ stats: AdminStats }>('/api/admin/stats', { token }),
+        apiFetch<{ bookings: BookingRecord[] }>('/api/bookings', { token }),
+        apiFetch<{ packages: YogaPackage[] }>('/api/packages'),
+        apiFetch<{ schedule: ScheduleItem[] }>('/api/schedule'),
+        apiFetch<{ inquiries: InquirySubmission[] }>('/api/inquiries'),
+        apiFetch<{ subscribers: { email: string; subscribedAt: string }[] }>('/api/newsletter'),
       ]);
 
-      if (statsRes.success) setStats(statsRes.stats);
-      if (bookingsRes.success) setBookings(bookingsRes.bookings);
-      if (packagesRes.success) setPackages(packagesRes.packages);
-      if (scheduleRes.success) setSchedule(scheduleRes.schedule);
-      if (inqRes.success) setInquiries(inqRes.inquiries);
-      if (subRes.success) setSubscribers(subRes.subscribers);
+      if (statsRes.data.stats) setStats(statsRes.data.stats);
+      if (bookingsRes.data.bookings) setBookings(bookingsRes.data.bookings);
+      if (packagesRes.data.packages) setPackages(packagesRes.data.packages);
+      if (scheduleRes.data.schedule) setSchedule(scheduleRes.data.schedule);
+      if (inqRes.data.inquiries) setInquiries(inqRes.data.inquiries);
+      if (subRes.data.subscribers) setSubscribers(subRes.data.subscribers);
 
       if (onRefreshGlobalData) onRefreshGlobalData();
     } catch {
@@ -125,15 +127,12 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     }
   }, [token, onRefreshGlobalData]);
 
+  useBodyScrollLock(isOpen);
+
   // Initial load when modal opens
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      if (token) {
-        loadAllDashboardData();
-      }
-    } else {
-      document.body.style.overflow = 'auto';
+    if (isOpen && token) {
+      loadAllDashboardData();
     }
   }, [isOpen, token, loadAllDashboardData]);
 
@@ -144,24 +143,19 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     setAuthError(null);
 
     try {
-      const res = await fetch('/api/admin/login', {
+      const data = await apiRequest<{ user: AdminUser; token: string }>('/api/admin/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+        body: { email: loginEmail, password: loginPassword },
+        errorMessage: 'Authentication failed',
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Authentication failed');
-      }
 
       setAdminUser(data.user);
       setToken(data.token);
       localStorage.setItem('hyn_admin_user', JSON.stringify(data.user));
       localStorage.setItem('hyn_admin_token', data.token);
       showNotification(`Namaste ${data.user.name}, you are logged in.`);
-    } catch (err: any) {
-      setAuthError(err.message || 'Invalid credentials');
+    } catch (err) {
+      setAuthError((err as Error).message || 'Invalid credentials');
     } finally {
       setAuthLoading(false);
     }
@@ -171,10 +165,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const handleLogout = async () => {
     try {
       if (token) {
-        await fetch('/api/admin/logout', {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${token}` },
-        });
+        await apiFetch('/api/admin/logout', { method: 'POST', token });
       }
     } catch {
       // ignore
@@ -198,18 +189,14 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // ==========================================
   const handleUpdateBookingStatus = async (id: string, status: 'confirmed' | 'pending' | 'cancelled' | 'completed') => {
     try {
-      const res = await fetch(`/api/bookings/${id}`, {
+      const { data } = await apiFetch<{ booking: BookingRecord }>(`/api/bookings/${id}`, {
         method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify({ status }),
+        body: { status },
+        token,
       });
-      const data = await res.json();
       if (data.success) {
         setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status } : b)));
-        showNotification(`Booking #${data.booking.bookingRef} status changed to '${status}'.`);
+        showNotification(`Booking #${data.booking?.bookingRef} status changed to '${status}'.`);
         loadAllDashboardData();
       }
     } catch {
@@ -220,11 +207,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const handleDeleteBooking = async (id: string, ref: string) => {
     if (!window.confirm(`Are you sure you want to delete Booking #${ref}? This action cannot be undone.`)) return;
     try {
-      const res = await fetch(`/api/bookings/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      const data = await res.json();
+      const { data } = await apiFetch(`/api/bookings/${id}`, { method: 'DELETE', token });
       if (data.success) {
         setBookings((prev) => prev.filter((b) => b.id !== id));
         showNotification(`Booking #${ref} has been removed.`);
@@ -244,37 +227,26 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       const url = isEditing ? `/api/packages/${pkgData.id}` : '/api/packages';
       const method = isEditing ? 'PUT' : 'POST';
 
-      const res = await fetch(url, {
+      const data = await apiRequest<{ package: YogaPackage }>(url, {
         method,
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify(pkgData),
+        body: pkgData,
+        token,
+        errorMessage: 'Failed to save package',
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to save package');
-      }
 
       showNotification(isEditing ? `Package '${data.package.title}' updated.` : `New package '${data.package.title}' created!`);
       setEditingPackage(null);
       setIsNewPackageModalOpen(false);
       loadAllDashboardData();
-    } catch (err: any) {
-      showNotification(err.message, 'error');
+    } catch (err) {
+      showNotification((err as Error).message, 'error');
     }
   };
 
   const handleDeletePackage = async (id: string, title: string) => {
     if (!window.confirm(`Delete package '${title}' from Happy Yoga Nepal?`)) return;
     try {
-      const res = await fetch(`/api/packages/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      const data = await res.json();
+      const { data } = await apiFetch(`/api/packages/${id}`, { method: 'DELETE', token });
       if (data.success) {
         setPackages((prev) => prev.filter((p) => p.id !== id));
         showNotification(`Package '${title}' deleted.`);
@@ -288,10 +260,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const handleResetPackages = async () => {
     if (!window.confirm('Reset all packages to authentic Happy Yoga Nepal default catalog?')) return;
     try {
-      await fetch('/api/packages/reset', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
+      await apiFetch('/api/packages/reset', { method: 'POST', token });
       showNotification('Packages reset to original defaults.');
       loadAllDashboardData();
     } catch {
@@ -308,35 +277,26 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       const url = isEditing ? `/api/schedule/${item.id}` : '/api/schedule';
       const method = isEditing ? 'PUT' : 'POST';
 
-      const res = await fetch(url, {
+      const data = await apiRequest<{ session: ScheduleItem }>(url, {
         method,
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify(item),
+        body: item,
+        token,
+        errorMessage: 'Failed to save timetable session',
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save timetable session');
 
       showNotification(isEditing ? `Session '${data.session.sessionName}' updated.` : `New session added.`);
       setEditingScheduleItem(null);
       setIsNewScheduleModalOpen(false);
       loadAllDashboardData();
-    } catch (err: any) {
-      showNotification(err.message, 'error');
+    } catch (err) {
+      showNotification((err as Error).message, 'error');
     }
   };
 
   const handleDeleteScheduleItem = async (id: string, name: string) => {
     if (!window.confirm(`Remove '${name}' from daily timetable?`)) return;
     try {
-      const res = await fetch(`/api/schedule/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      const data = await res.json();
+      const { data } = await apiFetch(`/api/schedule/${id}`, { method: 'DELETE', token });
       if (data.success) {
         setSchedule((prev) => prev.filter((s) => s.id !== id));
         showNotification(`Session removed from timetable.`);
@@ -352,15 +312,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // ==========================================
   const handleUpdateInquiryStatus = async (id: string, status: 'unread' | 'responded' | 'archived') => {
     try {
-      const res = await fetch(`/api/inquiries/${id}`, {
+      const { data } = await apiFetch(`/api/inquiries/${id}`, {
         method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify({ status }),
+        body: { status },
+        token,
       });
-      const data = await res.json();
       if (data.success) {
         setInquiries((prev) => prev.map((inq) => (inq.id === id ? { ...inq, status } : inq)));
         showNotification(`Inquiry marked as '${status}'.`);
@@ -374,11 +330,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const handleDeleteInquiry = async (id: string) => {
     if (!window.confirm('Delete this inquiry?')) return;
     try {
-      const res = await fetch(`/api/inquiries/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      const data = await res.json();
+      const { data } = await apiFetch(`/api/inquiries/${id}`, { method: 'DELETE', token });
       if (data.success) {
         setInquiries((prev) => prev.filter((i) => i.id !== id));
         showNotification('Inquiry deleted.');
@@ -394,15 +346,11 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   // ==========================================
   const handleDeleteSubscriber = async (email: string) => {
     try {
-      const res = await fetch('/api/newsletter', {
+      const { data } = await apiFetch('/api/newsletter', {
         method: 'DELETE',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify({ email }),
+        body: { email },
+        token,
       });
-      const data = await res.json();
       if (data.success) {
         setSubscribers((prev) => prev.filter((s) => s.email !== email));
         showNotification(`Subscriber ${email} removed.`);
@@ -412,19 +360,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div
-      id="admin-dashboard-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="admin-dashboard-modal-backdrop"
+      containerId="admin-dashboard-container"
+      backdropClassName="p-2 sm:p-4 bg-black/85 backdrop-blur-md"
+      containerClassName="max-w-7xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col h-[94vh]"
     >
-      <div
-        id="admin-dashboard-container"
-        className="relative w-full max-w-7xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col h-[94vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Top Header Bar */}
         <div className="flex items-center justify-between px-6 sm:px-8 py-4 border-b border-stone-200 bg-white/90 shrink-0">
           <div className="flex items-center gap-3">
@@ -671,7 +615,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         className={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold ${
                           active
                             ? 'bg-white/20 text-white'
-                            : (tab as any).badgeAlert
+                            : 'badgeAlert' in tab && tab.badgeAlert
                             ? 'bg-amber-100 text-amber-800'
                             : 'bg-stone-100 text-stone-600'
                         }`}
@@ -949,14 +893,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                           {bookings
                             .filter((b) => {
                               const matchesStatus = bookingStatusFilter === 'all' || b.status === bookingStatusFilter;
-                              const q = searchQuery.toLowerCase();
-                              const matchesQuery = !searchQuery ||
-                                b.fullName.toLowerCase().includes(q) ||
-                                b.email.toLowerCase().includes(q) ||
-                                b.bookingRef.toLowerCase().includes(q) ||
-                                b.packageName.toLowerCase().includes(q) ||
-                                b.country.toLowerCase().includes(q);
-                              return matchesStatus && matchesQuery;
+                              return matchesStatus && (!searchQuery || matchesBookingSearch(b, searchQuery));
                             })
                             .map((b) => (
                               <tr key={b.id} className="hover:bg-stone-50/70 transition-colors">
@@ -1005,7 +942,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 <td className="py-3.5 px-4">
                                   <select
                                     value={b.status}
-                                    onChange={(e) => handleUpdateBookingStatus(b.id, e.target.value as any)}
+                                    onChange={(e) => handleUpdateBookingStatus(b.id, e.target.value as BookingRecord['status'])}
                                     className={`px-2.5 py-1 rounded-xl text-xs font-semibold font-mono border transition-all ${
                                       b.status === 'confirmed'
                                         ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
@@ -1721,7 +1658,6 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </ModalShell>
   );
 };

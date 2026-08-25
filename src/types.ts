@@ -42,6 +42,8 @@ export interface YogaPackage {
   certification?: string;
 }
 
+export type RoomType = 'Shared Sangha Room' | 'Private Himalayan Room' | 'Deluxe Mountain Cottage';
+
 export interface BookingSubmission {
   packageId: string;
   packageName: string;
@@ -51,7 +53,7 @@ export interface BookingSubmission {
   country: string;
   arrivalDate: string;
   participants: number;
-  roomType: 'Shared Sangha Room' | 'Private Himalayan Room' | 'Deluxe Mountain Cottage';
+  roomType: RoomType;
   dietaryPreference: 'Sattvic Vegetarian' | 'Vegan' | 'Gluten-Free' | 'Standard';
   experienceLevel: 'Beginner' | 'Intermediate' | 'Advanced' | 'Yoga Teacher';
   specialNotes?: string;

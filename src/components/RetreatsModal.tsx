@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, MapPin, Calendar, Users, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { MapPin, Calendar, Users, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { Retreat } from '../types';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalEyebrowHeader, ModalShell } from './ui/Modal';
 
 interface RetreatsModalProps {
   isOpen: boolean;
@@ -49,44 +51,27 @@ const retreatsList: Retreat[] = [
 export const RetreatsModal: React.FC<RetreatsModalProps> = ({ isOpen, onClose }) => {
   const [reservedId, setReservedId] = useState<string | null>(null);
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'auto';
+    if (!isOpen) {
       setReservedId(null);
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   return (
-    <div
-      id="retreats-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="retreats-modal-backdrop"
+      containerId="retreats-modal-container"
+      containerClassName="max-w-5xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[90vh]"
     >
-      <div
-        id="retreats-modal-container"
-        className="relative w-full max-w-5xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-[#2C392D]/10 bg-white/70">
-          <div>
-            <span className="text-xs font-semibold tracking-widest uppercase text-[#39493A]">
-              Sacred Sanctuaries Worldwide
-            </span>
-            <h2 className="font-serif text-2xl sm:text-3xl text-[#202920] font-normal mt-0.5">
-              Transformative Meditation Retreats
-            </h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+      <ModalEyebrowHeader
+        eyebrow="Sacred Sanctuaries Worldwide"
+        title="Transformative Meditation Retreats"
+        onClose={onClose}
+      />
 
         <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6">
           <p className="text-sm text-stone-600 font-sans max-w-2xl">
@@ -165,7 +150,6 @@ export const RetreatsModal: React.FC<RetreatsModalProps> = ({ isOpen, onClose })
             })}
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

@@ -1,24 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  X, 
   CheckCircle2, 
   Calendar, 
-  User, 
-  Mail, 
-  Phone, 
-  Globe, 
-  Users, 
-  Home, 
-  Utensils, 
-  Sparkles, 
-  ShieldCheck, 
-  Plane,
   AlertCircle,
   Copy,
   ArrowRight
 } from 'lucide-react';
-import { YogaPackage, BookingSubmission, BookingRecord } from '../types';
+import { YogaPackage, BookingSubmission, BookingRecord, RoomType } from '../types';
 import { happyYogaPackages } from '../data/happyYogaData';
+import { apiRequest } from '../utils/api';
+import { calculateBookingTotalUSD, usdToNpr } from '../utils/pricing';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
+import { ModalIconHeader, ModalShell } from './ui/Modal';
 
 interface BookingModalProps {
   isOpen: boolean;
@@ -38,7 +32,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [country, setCountry] = useState('United States');
   const [arrivalDate, setArrivalDate] = useState('2026-10-01');
   const [participants, setParticipants] = useState<number>(1);
-  const [roomType, setRoomType] = useState<'Shared Sangha Room' | 'Private Himalayan Room' | 'Deluxe Mountain Cottage'>('Private Himalayan Room');
+  const [roomType, setRoomType] = useState<RoomType>('Private Himalayan Room');
   const [dietaryPreference, setDietaryPreference] = useState<'Sattvic Vegetarian' | 'Vegan' | 'Gluten-Free' | 'Standard'>('Sattvic Vegetarian');
   const [experienceLevel, setExperienceLevel] = useState<'Beginner' | 'Intermediate' | 'Advanced' | 'Yoga Teacher'>('Intermediate');
   const [airportPickup, setAirportPickup] = useState<boolean>(true);
@@ -47,33 +41,24 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<BookingRecord | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [copiedRef, setCopiedRef] = useState(false);
+  const { copied: copiedRef, copy: copyRef } = useCopyToClipboard();
+
+  useBodyScrollLock(isOpen);
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
       if (preSelectedPackage) {
         setSelectedPkgId(preSelectedPackage.id);
       }
       setConfirmedBooking(null);
       setErrorMessage(null);
-    } else {
-      document.body.style.overflow = 'auto';
     }
   }, [isOpen, preSelectedPackage]);
 
-  if (!isOpen) return null;
-
   const currentPackage = happyYogaPackages.find((p) => p.id === selectedPkgId) || happyYogaPackages[0];
 
-  // Dynamic price calculation
-  let roomMultiplier = 1;
-  if (roomType === 'Private Himalayan Room') roomMultiplier = 1.15;
-  if (roomType === 'Deluxe Mountain Cottage') roomMultiplier = 1.35;
-
-  const basePrice = currentPackage.priceUSD;
-  const estimatedPriceUSD = Math.round(basePrice * participants * roomMultiplier);
-  const estimatedPriceNPR = Math.round(estimatedPriceUSD * 134);
+  const estimatedPriceUSD = calculateBookingTotalUSD(currentPackage.priceUSD, participants, roomType);
+  const estimatedPriceNPR = usdToNpr(estimatedPriceUSD);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,20 +82,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     };
 
     try {
-      const res = await fetch('/api/bookings', {
+      const data = await apiRequest<{ booking: BookingRecord }>('/api/bookings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: payload,
+        errorMessage: 'Failed to submit sanctuary reservation.',
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to submit sanctuary reservation.');
-      }
-
       setConfirmedBooking(data.booking);
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Error communicating with backend booking engine.');
+    } catch (err) {
+      setErrorMessage((err as Error).message || 'Error communicating with backend booking engine.');
     } finally {
       setLoading(false);
     }
@@ -118,46 +98,25 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   const handleCopyRef = () => {
     if (confirmedBooking?.bookingRef) {
-      navigator.clipboard.writeText(confirmedBooking.bookingRef);
-      setCopiedRef(true);
-      setTimeout(() => setCopiedRef(false), 2000);
+      copyRef(confirmedBooking.bookingRef);
     }
   };
 
   return (
-    <div
-      id="booking-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="booking-modal-backdrop"
+      containerId="booking-modal-container"
+      backdropClassName="p-3 sm:p-6 bg-black/80 backdrop-blur-md"
+      containerClassName="max-w-4xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92vh]"
     >
-      <div
-        id="booking-modal-container"
-        className="relative w-full max-w-4xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-stone-200 bg-white/80">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-[#2C392D]/10 text-[#2C392D]">
-              <Calendar className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#202920]">
-                Reserve Sanctuary Spot • Happy Yoga Nepal
-              </h2>
-              <p className="text-xs text-stone-500 font-sans">
-                Direct Express Backend Integration • Instant Confirmation & Booking Reference
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+      <ModalIconHeader
+        icon={<Calendar className="w-5 h-5" />}
+        title="Reserve Sanctuary Spot • Happy Yoga Nepal"
+        subtitle="Direct Express Backend Integration • Instant Confirmation & Booking Reference"
+        onClose={onClose}
+      />
 
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto p-6 sm:p-8">
@@ -364,7 +323,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                     <label className="block text-[11px] font-semibold text-stone-700 mb-1">Room Tier</label>
                     <select
                       value={roomType}
-                      onChange={(e) => setRoomType(e.target.value as any)}
+                      onChange={(e) => setRoomType(e.target.value as RoomType)}
                       className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs sm:text-sm bg-stone-50 outline-none focus:border-[#2C392D] focus:bg-white"
                     >
                       <option value="Shared Sangha Room">Shared Sangha Room (Standard)</option>
@@ -459,7 +418,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </form>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

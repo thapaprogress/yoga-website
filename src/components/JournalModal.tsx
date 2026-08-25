@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, BookOpen, Clock, Tag, ArrowRight } from 'lucide-react';
+import { BookOpen, Clock, Tag, ArrowRight } from 'lucide-react';
 import { JournalArticle } from '../types';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalEyebrowHeader, ModalShell } from './ui/Modal';
 
 interface JournalModalProps {
   isOpen: boolean;
@@ -51,44 +53,27 @@ const articles: JournalArticle[] = [
 export const JournalModal: React.FC<JournalModalProps> = ({ isOpen, onClose }) => {
   const [selectedArticle, setSelectedArticle] = useState<JournalArticle | null>(null);
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'auto';
+    if (!isOpen) {
       setSelectedArticle(null);
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   return (
-    <div
-      id="journal-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="journal-modal-backdrop"
+      containerId="journal-modal-container"
+      containerClassName="max-w-4xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[90vh]"
     >
-      <div
-        id="journal-modal-container"
-        className="relative w-full max-w-4xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-[#2C392D]/10 bg-white/70">
-          <div>
-            <span className="text-xs font-semibold tracking-widest uppercase text-[#39493A]">
-              Sanctuary Wisdom & Insights
-            </span>
-            <h2 className="font-serif text-2xl sm:text-3xl text-[#202920] font-normal mt-0.5">
-              The Mindful Journal
-            </h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+      <ModalEyebrowHeader
+        eyebrow="Sanctuary Wisdom & Insights"
+        title="The Mindful Journal"
+        onClose={onClose}
+      />
 
         <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6">
           {selectedArticle ? (
@@ -154,7 +139,6 @@ export const JournalModal: React.FC<JournalModalProps> = ({ isOpen, onClose }) =
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

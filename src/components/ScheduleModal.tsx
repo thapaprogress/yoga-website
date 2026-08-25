@@ -1,19 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  Clock, 
-  Sun, 
-  Coffee, 
-  Sunset, 
-  Moon, 
-  MapPin, 
-  CheckCircle2, 
-  ArrowRight,
-  Sparkles,
-  Calendar
-} from 'lucide-react';
+import { Clock, Calendar } from 'lucide-react';
 import { ScheduleItem } from '../types';
 import { dailyAshramSchedule } from '../data/happyYogaData';
+import { fetchScheduleWithFallback } from '../utils/api';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { ModalIconHeader, ModalShell } from './ui/Modal';
+import { SchedulePeriodIcon } from './ui/SchedulePeriodIcon';
 
 interface ScheduleModalProps {
   isOpen: boolean;
@@ -30,82 +22,40 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
   const [scheduleData, setScheduleData] = useState<ScheduleItem[]>(dailyAshramSchedule);
   const [loading, setLoading] = useState(false);
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      fetchSchedule(filterPeriod);
-    } else {
-      document.body.style.overflow = 'auto';
-    }
+    if (!isOpen) return;
+
+    let cancelled = false;
+    setLoading(true);
+    fetchScheduleWithFallback(filterPeriod).then((items) => {
+      if (!cancelled) {
+        setScheduleData(items);
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, filterPeriod]);
 
-  const fetchSchedule = async (period: string) => {
-    setLoading(true);
-    try {
-      const url = period === 'All' ? '/api/schedule' : `/api/schedule?period=${period}`;
-      const res = await fetch(url);
-      const data = await res.json();
-      if (data.schedule) {
-        setScheduleData(data.schedule);
-      }
-    } catch {
-      // Fallback to static data
-      if (period === 'All') {
-        setScheduleData(dailyAshramSchedule);
-      } else {
-        setScheduleData(dailyAshramSchedule.filter((s) => s.period.toLowerCase() === period.toLowerCase()));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (!isOpen) return null;
-
-  const getPeriodIcon = (period: string) => {
-    switch (period) {
-      case 'Morning': return <Sun className="w-4 h-4 text-amber-500" />;
-      case 'Midday': return <Coffee className="w-4 h-4 text-stone-600" />;
-      case 'Afternoon': return <Sunset className="w-4 h-4 text-orange-500" />;
-      case 'Evening': return <Moon className="w-4 h-4 text-indigo-400" />;
-      default: return <Clock className="w-4 h-4 text-[#2C392D]" />;
-    }
-  };
-
   return (
-    <div
-      id="schedule-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-fadeIn"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      backdropId="schedule-modal-backdrop"
+      containerId="schedule-modal-container"
+      backdropClassName="p-3 sm:p-6 bg-black/80 backdrop-blur-md"
+      containerClassName="max-w-5xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92vh]"
     >
-      <div
-        id="schedule-modal-container"
-        className="relative w-full max-w-5xl bg-[#FAF8F5] text-[#202920] rounded-3xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 sm:px-8 py-5 border-b border-stone-200 bg-white/80">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-[#2C392D]/10 text-[#2C392D]">
-              <Clock className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#202920]">
-                Daily Ashram Sadhana Timetable
-              </h2>
-              <p className="text-xs text-stone-500 font-sans">
-                Raniban Wooden Shala • Shivapuri Forest Foothills, Kathmandu (1,550m)
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+      <ModalIconHeader
+        icon={<Clock className="w-5 h-5" />}
+        title="Daily Ashram Sadhana Timetable"
+        subtitle="Raniban Wooden Shala • Shivapuri Forest Foothills, Kathmandu (1,550m)"
+        onClose={onClose}
+      />
 
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6">
@@ -140,7 +90,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
                 className="p-5 rounded-2xl bg-white border border-stone-200/90 shadow-xs hover:shadow-md transition-all flex items-start gap-4"
               >
                 <div className="p-3 rounded-xl bg-stone-100 shrink-0 mt-0.5">
-                  {getPeriodIcon(item.period)}
+                  <SchedulePeriodIcon period={item.period} />
                 </div>
 
                 <div className="space-y-1.5 flex-1">
@@ -199,7 +149,6 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };
